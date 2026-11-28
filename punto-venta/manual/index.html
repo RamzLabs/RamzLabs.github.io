@@ -1,0 +1,330 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Manual de usuario · Punto de Venta</title>
+<meta name="description" content="Manual de usuario de la app Punto de Venta para Android: configurar el servidor y las estaciones, dar de alta productos y cajeros, abrir caja por turnos, vender y hacer el corte de caja.">
+<link rel="icon" href="../icon.png">
+<style>
+  :root {
+    --bg: #f3fafc; --fg: #0f2a33; --muted: #4f6b75; --card: #ffffff;
+    --accent: #0e7490; --line: #d5e9ef; --tip: #e6f6ea; --tip-line: #9fd5ad; --warn: #fff4e0; --warn-line: #f0c27a;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #0b1a1f; --fg: #e2f2f6; --muted: #93b4be; --card: #12262d; --accent: #67d3ea; --line: #1f3d47;
+      --tip: #12301f; --tip-line: #2f6b44; --warn: #33270f; --warn-line: #7a5a1f; }
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; scroll-padding-top: 16px; }
+  body {
+    margin: 0; background: var(--bg); color: var(--fg);
+    font: 16px/1.65 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  main { max-width: 900px; margin: 0 auto; padding: 32px 16px 64px; }
+  header { display: flex; gap: 16px; align-items: center; margin-bottom: 8px; }
+  header img { width: 64px; height: 64px; border-radius: 16px; flex: none; }
+  h1 { font-size: 1.7rem; line-height: 1.2; margin: 0; }
+  h1 small { display: block; font-weight: 500; font-size: 1rem; color: var(--muted); }
+  .intro { color: var(--muted); margin: 12px 0 0; }
+  h2 { font-size: 1.35rem; margin: 48px 0 8px; color: var(--accent); padding-top: 8px; border-top: 1px solid var(--line); }
+  h3 { font-size: 1.08rem; margin: 24px 0 6px; }
+  p, li { margin: 0 0 10px; }
+  ul, ol { padding-left: 22px; }
+  a { color: var(--accent); }
+  strong { font-weight: 650; }
+  .indice {
+    background: var(--card); border: 1px solid var(--line); border-radius: 12px;
+    padding: 14px 20px; margin: 24px 0 8px; columns: 2 260px; column-gap: 32px;
+  }
+  .indice ol { margin: 0; }
+  .indice li { margin: 0 0 4px; break-inside: avoid; }
+  .capturas {
+    display: flex; gap: 16px; overflow-x: auto; padding: 8px 2px 14px; margin: 12px 0 8px;
+    scroll-snap-type: x proximity;
+  }
+  figure { margin: 0; flex: 0 0 auto; width: 220px; scroll-snap-align: start; }
+  figure img {
+    width: 100%; height: auto; display: block; border-radius: 18px;
+    border: 1px solid var(--line); box-shadow: 0 4px 14px rgba(15, 42, 51, .12); background: var(--card);
+  }
+  figcaption { font-size: .88rem; color: var(--muted); margin-top: 8px; line-height: 1.4; }
+  .nota, .ojo { border-radius: 10px; padding: 10px 14px; margin: 14px 0; border: 1px solid; }
+  .nota { background: var(--tip); border-color: var(--tip-line); }
+  .ojo { background: var(--warn); border-color: var(--warn-line); }
+  .nota::before { content: "Consejo: "; font-weight: 700; }
+  .ojo::before { content: "Importante: "; font-weight: 700; }
+  .ruta { font-weight: 600; }
+  dt { font-weight: 650; margin-top: 12px; }
+  dd { margin: 2px 0 8px 0; }
+  footer { margin-top: 48px; padding-top: 16px; border-top: 1px solid var(--line); color: var(--muted); font-size: .9rem; }
+  @media (max-width: 520px) { figure { width: 190px; } h1 { font-size: 1.45rem; } }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <img src="../icon.png" alt="">
+    <div>
+      <h1>Manual de usuario<small>Punto de Venta para Android</small></h1>
+    </div>
+  </header>
+  <p class="intro">Cómo poner en marcha el servidor y las cajas, dar de alta productos y cajeros, abrir caja por turnos, vender y hacer el corte. Las pantallas son de un negocio de ejemplo.</p>
+
+  <nav class="indice" aria-label="Contenido">
+    <ol>
+      <li><a href="#basico">Antes de empezar</a></li>
+      <li><a href="#servidor">Configurar el servidor</a></li>
+      <li><a href="#ajustes">Datos del negocio</a></li>
+      <li><a href="#productos">Productos y categorías</a></li>
+      <li><a href="#usuarios">Administradores y cajeros</a></li>
+      <li><a href="#estaciones">Conectar estaciones (cajas)</a></li>
+      <li><a href="#turnos">Turnos y apertura de caja</a></li>
+      <li><a href="#vender">Vender</a></li>
+      <li><a href="#corte">Corte de caja</a></li>
+      <li><a href="#inventario">Compras e inventario</a></li>
+      <li><a href="#reportes">Reportes</a></li>
+      <li><a href="#impresora">Impresora de tickets</a></li>
+      <li><a href="#respaldos">Respaldos</a></li>
+      <li><a href="#problemas">Solución de problemas</a></li>
+    </ol>
+  </nav>
+
+  <!-- 1 -->
+  <h2 id="basico">1. Antes de empezar</h2>
+  <p>Punto de Venta funciona en tu <strong>red Wi-Fi local</strong>, sin depender de internet ni de servidores en la nube:</p>
+  <ul>
+    <li><strong>Servidor:</strong> un teléfono o tableta guarda toda la información (productos, inventario, ventas, usuarios). También se puede vender desde él.</li>
+    <li><strong>Estaciones:</strong> otros teléfonos o tabletas que se conectan al servidor por la misma red Wi-Fi y venden con el mismo catálogo e inventario. Son opcionales: con un solo dispositivo ya puedes vender.</li>
+  </ul>
+  <h3>Qué necesitas</h3>
+  <ul>
+    <li>Un teléfono o tableta Android para el <strong>servidor</strong>, de preferencia dedicado al negocio.</li>
+    <li>Un <strong>router Wi-Fi</strong>. No necesita salida a internet para vender; internet solo se usa para el respaldo en Google Drive y los anuncios.</li>
+    <li>Opcional: más teléfonos o tabletas como estaciones, una <strong>impresora térmica Bluetooth</strong> de 58 u 80 mm (ESC/POS) y un <strong>lector de códigos</strong> USB o Bluetooth (de los que funcionan como teclado). También puedes escanear con la cámara.</li>
+  </ul>
+  <h3>Cuida el servidor</h3>
+  <p>Mientras el servidor esté apagado o fuera de la red, las estaciones no pueden vender. Para que siempre esté disponible:</p>
+  <ul>
+    <li>Déjalo en el mostrador, <strong>conectado al cargador</strong> y con la app abierta. Con la opción <span class="ruta">Ajustes › Este dispositivo › Mantener la pantalla encendida</span> (activada de fábrica) la pantalla no se apaga mientras está enchufado.</li>
+    <li>Quita la <strong>optimización de batería</strong> de la app (<span class="ruta">Ajustes › Este dispositivo › Optimización de batería</span>). En algunas marcas también hay que permitir que la app se ejecute en segundo plano desde los ajustes de batería del teléfono.</li>
+    <li>No apagues la pantalla con el botón de encendido: varios teléfonos se desconectan del Wi-Fi a los pocos minutos con la pantalla apagada.</li>
+  </ul>
+  <p class="nota">Si tu router lo permite, reserva una IP fija para el servidor. Si la IP cambia, las estaciones lo vuelven a buscar solas, pero así evitas esperas.</p>
+
+  <!-- 2 -->
+  <h2 id="servidor">2. Configurar el servidor (primera vez)</h2>
+  <ol>
+    <li>Instala <strong>Punto de Venta</strong> desde Google Play en el dispositivo que será el servidor y ábrela.</li>
+    <li>Elige <strong>Servidor</strong>. Permite las notificaciones: el servidor muestra una notificación fija mientras atiende a las estaciones.</li>
+    <li>Escribe el nombre del negocio, tu nombre, la moneda y un <strong>PIN de administrador</strong> de 4 a 8 números. Toca <strong>Crear y entrar</strong>.</li>
+  </ol>
+  <div class="capturas">
+    <figure><img src="img/01_elegir_modo.webp" alt="Pantalla para elegir Servidor o Estación" loading="lazy"><figcaption>Elige «Servidor» en el dispositivo que guardará los datos.</figcaption></figure>
+    <figure><img src="img/01b_notificaciones.webp" alt="Permiso de notificaciones" loading="lazy"><figcaption>Permite las notificaciones del servidor.</figcaption></figure>
+    <figure><img src="img/02_configurar.webp" alt="Formulario para configurar el negocio" loading="lazy"><figcaption>Nombre del negocio, administrador y PIN.</figcaption></figure>
+  </div>
+  <p class="nota">¿Cambias de teléfono o ya usabas la app? En esta misma pantalla toca <strong>Ya tengo un respaldo en Google Drive</strong> para recuperar todo: productos, ventas, usuarios y estaciones emparejadas.</p>
+  <h3>Entrar con tu PIN</h3>
+  <p>Cada vez que alguien empieza a usar la app, elige su nombre y escribe su PIN. El menú (☰) lleva a todas las secciones; los cajeros solo ven las que les corresponden.</p>
+  <div class="capturas">
+    <figure><img src="img/02_login.webp" alt="Pantalla de inicio de sesión con PIN" loading="lazy"><figcaption>Cada usuario entra con su PIN.</figcaption></figure>
+    <figure><img src="img/03_menu_admin.webp" alt="Menú lateral del administrador" loading="lazy"><figcaption>Menú del administrador.</figcaption></figure>
+  </div>
+
+  <!-- 3 -->
+  <h2 id="ajustes">3. Datos del negocio</h2>
+  <p>En <span class="ruta">Ajustes</span> completa los datos que salen en los tickets y las reglas de venta:</p>
+  <ul>
+    <li><strong>Negocio:</strong> nombre, dirección, teléfono, RFC o identificación fiscal y el mensaje al pie del ticket.</li>
+    <li><strong>Ventas:</strong> moneda, nombre y tasa del impuesto (los precios ya lo incluyen; el ticket muestra cuánto es), si se permite vender sin existencia, si los cajeros pueden hacer descuentos y los <a href="#turnos">turnos de caja</a>.</li>
+  </ul>
+  <p>Toca <strong>Guardar</strong> arriba a la derecha cuando hagas cambios.</p>
+  <div class="capturas">
+    <figure><img src="img/30_ajustes_ventas.webp" alt="Ajustes del negocio y de ventas" loading="lazy"><figcaption>Datos del negocio, impuesto y reglas de venta.</figcaption></figure>
+  </div>
+
+  <!-- 4 -->
+  <h2 id="productos">4. Productos y categorías</h2>
+  <h3>Categorías</h3>
+  <p>En <span class="ruta">Categorías</span> crea grupos como Abarrotes, Bebidas o Limpieza, cada uno con su color. Sirven para filtrar al vender y en los reportes.</p>
+  <h3>Dar de alta un producto</h3>
+  <p>En <span class="ruta">Productos</span> toca <strong>Nuevo producto</strong> y llena:</p>
+  <dl>
+    <dt>Imagen</dt><dd>Opcional. Tómala con la cámara o elígela de tu galería; aparece en la pantalla de vender.</dd>
+    <dt>Código de barras</dt><dd>Escríbelo, escanéalo con el ícono de la derecha o usa tu lector. Déjalo vacío si el producto no tiene.</dd>
+    <dt>Nombre, descripción y categoría</dt><dd>El nombre es lo que se busca al vender y lo que sale en el ticket.</dd>
+    <dt>Precio de venta y costo</dt><dd>Con el costo, la app calcula el margen y la utilidad en los reportes. El costo se actualiza solo con cada compra (costo promedio).</dd>
+    <dt>Unidad y venta a granel</dt><dd>Activa <strong>Se vende a granel</strong> para productos por kilo o litro: acepta cantidades con decimales (0.750 kg) o por importe («$50 de queso»).</dd>
+    <dt>Controlar inventario</dt><dd>Desactívalo para servicios o productos que no se cuentan. Si está activo, captura la existencia inicial y la existencia mínima para recibir avisos de producto bajo.</dd>
+    <dt>Activo</dt><dd>Los productos inactivos dejan de aparecer al vender, pero conservan su historial.</dd>
+  </dl>
+  <div class="capturas">
+    <figure><img src="img/40_productos.webp" alt="Lista de productos" loading="lazy"><figcaption>Lista de productos con existencia y precio.</figcaption></figure>
+    <figure><img src="img/41_producto_editar.webp" alt="Formulario del producto: imagen, código y nombre" loading="lazy"><figcaption>Imagen, código de barras, nombre y categoría.</figcaption></figure>
+    <figure><img src="img/42_producto_precios.webp" alt="Formulario del producto: precio, costo e inventario" loading="lazy"><figcaption>Precio, costo, granel e inventario.</figcaption></figure>
+    <figure><img src="img/43_categorias.webp" alt="Lista de categorías" loading="lazy"><figcaption>Categorías con su color.</figcaption></figure>
+  </div>
+
+  <!-- 5 -->
+  <h2 id="usuarios">5. Administradores y cajeros</h2>
+  <p>En <span class="ruta">Usuarios</span> toca <strong>Nuevo usuario</strong>, escribe el nombre, elige el rol y asígnale un PIN de 4 a 8 números:</p>
+  <ul>
+    <li><strong>Cajero:</strong> vende, consulta productos y ve solo sus propias ventas y su corte de caja.</li>
+    <li><strong>Administrador:</strong> además da de alta productos, compras e inventario, ve reportes y cortes de todos, administra usuarios, estaciones y ajustes, y puede cancelar ventas.</li>
+  </ul>
+  <p>Para cambiar el PIN de alguien, abre su usuario y escribe el PIN nuevo. Si alguien deja de trabajar contigo, márcalo como <strong>inactivo</strong>: ya no podrá entrar y sus ventas se conservan.</p>
+  <p class="nota">Ten al menos dos administradores, para que uno pueda cambiarle el PIN al otro si lo olvida.</p>
+  <div class="capturas">
+    <figure><img src="img/50_usuarios.webp" alt="Lista de usuarios" loading="lazy"><figcaption>Usuarios del negocio.</figcaption></figure>
+    <figure><img src="img/51_usuario_nuevo.webp" alt="Diálogo para crear un usuario" loading="lazy"><figcaption>Nuevo cajero con su PIN.</figcaption></figure>
+  </div>
+
+  <!-- 6 -->
+  <h2 id="estaciones">6. Conectar estaciones (cajas)</h2>
+  <p>Cada teléfono o tableta extra se empareja una sola vez con el servidor. Ambos deben estar en la <strong>misma red Wi-Fi</strong>.</p>
+  <h3>En el servidor</h3>
+  <ol>
+    <li>Entra como administrador y abre <span class="ruta">Estaciones › Emparejar estación</span>.</li>
+    <li>Aparece un <strong>código QR</strong> y un <strong>código de 6 números</strong>. Cada código sirve una sola vez y vence en 10 minutos.</li>
+  </ol>
+  <h3>En la estación</h3>
+  <ol>
+    <li>Instala la app y elige <strong>Estación</strong>. La app busca el servidor en la red.</li>
+    <li>Toca el servidor que aparece, o usa <strong>Escanear QR del servidor</strong>. Si no aparece, toca <strong>Escribir dirección IP</strong> y escribe la dirección que muestra el servidor (por ejemplo <code>192.168.1.68</code>).</li>
+    <li>Escribe el código de 6 números y un nombre para la estación (por ejemplo «Caja 2») y toca <strong>Emparejar</strong>.</li>
+  </ol>
+  <div class="capturas">
+    <figure><img src="img/61_codigo_emparejar.webp" alt="Código QR y de 6 números para emparejar" loading="lazy"><figcaption>Servidor: código QR y de 6 números.</figcaption></figure>
+    <figure><img src="img/62_buscar_servidor.webp" alt="La estación busca el servidor" loading="lazy"><figcaption>Estación: buscar, escanear el QR o escribir la IP.</figcaption></figure>
+    <figure><img src="img/63_direccion_ip.webp" alt="Escribir la dirección IP del servidor" loading="lazy"><figcaption>Si no lo encuentra, escribe la IP del servidor.</figcaption></figure>
+    <figure><img src="img/64_codigo_estacion.webp" alt="Escribir el código de emparejamiento" loading="lazy"><figcaption>Código de 6 números y nombre de la estación.</figcaption></figure>
+    <figure><img src="img/60_estaciones.webp" alt="Lista de estaciones emparejadas" loading="lazy"><figcaption>Estaciones emparejadas. Quita las que pierdas.</figcaption></figure>
+  </div>
+  <p class="ojo">Si pierdes un teléfono que estaba emparejado, quítalo desde <span class="ruta">Estaciones</span> (menú ⋮ de la estación) para que ya no tenga acceso.</p>
+
+  <!-- 7 -->
+  <h2 id="turnos">7. Turnos y apertura de caja</h2>
+  <p>Cada usuario trabaja con <strong>su propia caja</strong>: la abre al empezar su turno y la cierra con el corte al terminar. <strong>Sin una caja abierta no se puede vender.</strong></p>
+  <h3>Configurar los turnos</h3>
+  <p>En <span class="ruta">Ajustes › Turnos de caja</span> el administrador define los turnos del negocio. Vienen Matutino, Vespertino y Nocturno; puedes renombrarlos, agregar otros (por ejemplo «Fin de semana»), desactivar los que no uses o eliminarlos. Las cajas que ya usaron un turno conservan su nombre.</p>
+  <h3>Abrir caja</h3>
+  <ol>
+    <li>Al entrar a <span class="ruta">Vender</span> sin caja abierta aparece <strong>Abre tu caja para vender</strong>. Toca <strong>Abrir caja</strong>.</li>
+    <li>Elige tu turno y escribe el <strong>fondo inicial</strong>: el efectivo con el que empiezas para dar cambio.</li>
+  </ol>
+  <div class="capturas">
+    <figure><img src="img/31_turnos.webp" alt="Turnos de caja configurables" loading="lazy"><figcaption>Turnos configurables.</figcaption></figure>
+    <figure><img src="img/10_sin_caja.webp" alt="Aviso para abrir caja antes de vender" loading="lazy"><figcaption>Sin caja abierta no se puede vender.</figcaption></figure>
+    <figure><img src="img/11_abrir_caja.webp" alt="Diálogo para abrir caja con turno y fondo inicial" loading="lazy"><figcaption>Turno y fondo inicial.</figcaption></figure>
+  </div>
+
+  <!-- 8 -->
+  <h2 id="vender">8. Vender</h2>
+  <ol>
+    <li>Agrega productos tocándolos, buscándolos por nombre o código, o escaneándolos (ícono de código arriba o tu lector). Para algo que no está en el catálogo usa <strong>Artículo sin registrar</strong>.</li>
+    <li>En <strong>Ver venta</strong> puedes cambiar cantidades, quitar productos o aplicar un descuento (si tu rol lo permite).</li>
+    <li>Toca <strong>Cobrar</strong>, elige efectivo, tarjeta o transferencia. En efectivo, escribe lo recibido o toca un billete; la app calcula el cambio.</li>
+    <li>Confirma el cobro. Puedes compartir el ticket en PDF o imprimirlo, y empezar una nueva venta.</li>
+  </ol>
+  <div class="capturas">
+    <figure><img src="img/12_vender.webp" alt="Pantalla de vender con productos" loading="lazy"><figcaption>Toca, busca o escanea productos.</figcaption></figure>
+    <figure><img src="img/13_cobrar.webp" alt="Pantalla de cobro con cambio" loading="lazy"><figcaption>Forma de pago y cambio.</figcaption></figure>
+    <figure><img src="img/14_venta_lista.webp" alt="Venta registrada con su folio y cambio" loading="lazy"><figcaption>Venta registrada: ticket y nueva venta.</figcaption></figure>
+    <figure><img src="img/15_ventas.webp" alt="Historial de ventas" loading="lazy"><figcaption>Historial de ventas.</figcaption></figure>
+  </div>
+  <p>En <span class="ruta">Ventas</span> consultas el historial por fecha y cajero y vuelves a compartir o imprimir un ticket. Un administrador puede <strong>cancelar</strong> una venta: el inventario regresa y la venta queda marcada como cancelada.</p>
+  <p class="nota">Los tickets de la app no son comprobantes fiscales: la app no emite facturas electrónicas (CFDI).</p>
+
+  <!-- 9 -->
+  <h2 id="corte">9. Corte de caja</h2>
+  <p>Al terminar el turno, cada quien hace el corte de su caja en <span class="ruta">Corte de caja › Mi caja › Hacer corte</span>:</p>
+  <ol>
+    <li>La app muestra el <strong>efectivo esperado</strong>: fondo inicial + ventas en efectivo.</li>
+    <li>Cuenta el efectivo de la caja y escríbelo en <strong>Efectivo contado</strong>. Verás al momento si hay <strong>sobrante</strong>, <strong>faltante</strong> o si <strong>cuadra</strong>. Puedes agregar una nota.</li>
+    <li>Toca <strong>Cerrar caja</strong>. Se muestra el corte completo (tickets, ventas por forma de pago, impuesto, canceladas, esperado, contado y diferencia) para imprimirlo o compartirlo en PDF.</li>
+  </ol>
+  <p>Después del corte ya no se puede vender en ese turno: para seguir, abre otra caja.</p>
+  <div class="capturas">
+    <figure><img src="img/23_mi_caja.webp" alt="Mi caja con el resumen en vivo" loading="lazy"><figcaption>Mi caja: resumen en vivo del turno.</figcaption></figure>
+    <figure><img src="img/21_corte_dialogo.webp" alt="Diálogo del corte con efectivo esperado y contado" loading="lazy"><figcaption>Efectivo contado y faltante.</figcaption></figure>
+    <figure><img src="img/22_corte_detalle.webp" alt="Corte de caja terminado" loading="lazy"><figcaption>Corte terminado, listo para imprimir.</figcaption></figure>
+  </div>
+  <h3>Corte pendiente de otro día</h3>
+  <p>Si alguien dejó su caja abierta desde un día anterior, al vender aparece un aviso de <strong>corte pendiente</strong>. Se puede seguir vendiendo, pero conviene hacer el corte en cuanto se pueda con el botón <strong>Hacer corte</strong> del aviso. Un turno nocturno que cruza la medianoche no cuenta como pendiente hasta llevar más de 12 horas abierto.</p>
+  <h3>Cajas de todos (administrador)</h3>
+  <p>El administrador ve en <span class="ruta">Corte de caja</span> las cajas de todos los usuarios por periodo, abiertas y cerradas, con sus diferencias. Al tocar una ve su corte, y puede <strong>cerrar la caja</strong> de alguien que se fue sin hacer el corte.</p>
+  <div class="capturas">
+    <figure><img src="img/20_corte_pendiente.webp" alt="Aviso de corte pendiente del día anterior" loading="lazy"><figcaption>Aviso de corte pendiente.</figcaption></figure>
+    <figure><img src="img/25_historial_cajas.webp" alt="Historial de cajas con diferencias" loading="lazy"><figcaption>Historial de cajas con sobrantes y faltantes.</figcaption></figure>
+  </div>
+
+  <!-- 10 -->
+  <h2 id="inventario">10. Compras e inventario</h2>
+  <ul>
+    <li><strong>Compras:</strong> registra lo que te surten tus proveedores (<span class="ruta">Compras › Nueva compra</span>). Las existencias suben y el costo de cada producto se recalcula como costo promedio. Puedes actualizar el precio de venta en la misma compra. Da de alta tus proveedores en <span class="ruta">Proveedores</span>.</li>
+    <li><strong>Inventario:</strong> muestra el valor de tu inventario, los productos bajos de mínimo y los agotados. Desde ahí registras entradas, salidas y ajustes por conteo (también con el escáner), y en <strong>Movimientos</strong> ves el historial (kardex) de cada producto.</li>
+  </ul>
+  <div class="capturas">
+    <figure><img src="img/71_compras.webp" alt="Lista de compras a proveedores" loading="lazy"><figcaption>Compras a proveedores.</figcaption></figure>
+    <figure><img src="img/70_inventario.webp" alt="Inventario con valor y existencias" loading="lazy"><figcaption>Inventario y existencias.</figcaption></figure>
+  </div>
+
+  <!-- 11 -->
+  <h2 id="reportes">11. Reportes</h2>
+  <p>En <span class="ruta">Reportes</span> el administrador ve, para el periodo que elija: ventas, tickets, ticket promedio, utilidad, canceladas, ventas por día y por hora, por forma de pago, productos más vendidos, categorías, cajeros y estaciones. Puedes compartir el reporte en PDF.</p>
+  <div class="capturas">
+    <figure><img src="img/72_reportes.webp" alt="Reportes de ventas" loading="lazy"><figcaption>Reporte del día.</figcaption></figure>
+  </div>
+
+  <!-- 12 -->
+  <h2 id="impresora">12. Impresora de tickets</h2>
+  <ol>
+    <li>Enciende la impresora térmica Bluetooth y <strong>empareja</strong> la impresora en los ajustes de Bluetooth del teléfono (el PIN suele ser 0000 o 1234).</li>
+    <li>En la app abre <span class="ruta">Ajustes › Impresora de tickets</span> y elígela de la lista.</li>
+    <li>Elige el ancho del papel (58 u 80 mm) e imprime una prueba. Si quieres, activa <strong>Imprimir al cobrar</strong>.</li>
+  </ol>
+  <p>La impresora se configura en cada dispositivo que la use. Si los acentos salen como símbolos raros, activa <strong>Imprimir sin acentos</strong>.</p>
+  <div class="capturas">
+    <figure><img src="img/84_impresora.webp" alt="Configuración de la impresora de tickets" loading="lazy"><figcaption>Impresora, papel y opciones.</figcaption></figure>
+  </div>
+
+  <!-- 13 -->
+  <h2 id="respaldos">13. Respaldos</h2>
+  <p>Toda la información vive en el servidor. Si ese dispositivo se pierde o se descompone sin respaldo, la información se pierde. En <span class="ruta">Ajustes › Respaldo</span>:</p>
+  <ul>
+    <li><strong>Respaldo en Google Drive:</strong> conecta tu cuenta de Google y toca <strong>Respaldar ahora</strong>. La app solo puede ver los respaldos que ella misma crea. Desde ahí también restauras o eliminas respaldos.</li>
+    <li><strong>Respaldar en un archivo:</strong> genera un archivo para guardarlo o compartirlo donde quieras.</li>
+    <li><strong>Restaurar desde un archivo:</strong> reemplaza todos los datos del servidor por los de un respaldo.</li>
+  </ul>
+  <p class="nota">Haz un respaldo en Drive al cerrar cada día. Para pasar el servidor a otro teléfono, instala la app en el nuevo, elige «Servidor» y toca «Ya tengo un respaldo en Google Drive».</p>
+  <div class="capturas">
+    <figure><img src="img/82_este_dispositivo.webp" alt="Ajustes del dispositivo y de respaldo" loading="lazy"><figcaption>Pantalla encendida, batería y respaldos.</figcaption></figure>
+  </div>
+
+  <!-- 14 -->
+  <h2 id="problemas">14. Solución de problemas</h2>
+  <dl>
+    <dt>La estación no encuentra el servidor</dt>
+    <dd>Revisa que los dos estén en la misma red Wi-Fi y que el servidor tenga la app abierta (con su notificación «Servidor activo»). Si aun así no aparece, usa <strong>Escanear QR del servidor</strong> o <strong>Escribir dirección IP</strong> con la dirección que muestra el servidor en <span class="ruta">Ajustes › Este dispositivo</span>. Algunos routers de invitados aíslan a los dispositivos entre sí: usa la red principal.</dd>
+    <dt>Aparece la franja roja «No hay conexión con el servidor»</dt>
+    <dd>El servidor se apagó, se quedó sin batería, salió del Wi-Fi o se apagó su pantalla. Enciéndelo o desbloquéalo y toca la franja para reintentar. Ver <a href="#basico">Cuida el servidor</a>.</dd>
+    <dt>No me deja vender: «Abre tu caja para vender»</dt>
+    <dd>No tienes una caja abierta (o un administrador hizo el corte de tu caja). Toca <strong>Abrir caja</strong>, elige tu turno y tu fondo inicial.</dd>
+    <dt>Dice que sigue pendiente el corte del día anterior</dt>
+    <dd>Esa caja nunca se cerró. Puedes seguir vendiendo, pero haz el corte con el botón del aviso y abre una caja nueva para el turno de hoy.</dd>
+    <dt>«El servidor tiene otra versión de la app»</dt>
+    <dd>El servidor y la estación tienen versiones distintas de la app. Actualiza los dos desde Google Play.</dd>
+    <dt>La impresora no imprime</dt>
+    <dd>Confirma que esté encendida, con papel y emparejada en el Bluetooth del teléfono, y vuelve a elegirla en <span class="ruta">Ajustes › Impresora de tickets</span>. Usa <strong>Imprimir prueba</strong> para revisar.</dd>
+    <dt>Olvidé mi PIN</dt>
+    <dd>Otro administrador puede asignarte uno nuevo en <span class="ruta">Usuarios</span>.</dd>
+  </dl>
+
+  <footer>
+    <p>¿Dudas o algo no funciona? Escribe a <a href="mailto:oscarivanramirezruiz96@gmail.com">oscarivanramirezruiz96@gmail.com</a>.</p>
+    <p><a href="../">Política de privacidad</a> · <a href="../terminos/">Términos de servicio</a> · <a href="../../">RamzLabs</a></p>
+  </footer>
+</main>
+</body>
+</html>
