@@ -165,6 +165,27 @@
     <figure><img src="img/42_producto_precios.webp" alt="Formulario del producto: precio, costo e inventario" loading="lazy"><figcaption>Precio, costo, granel e inventario.</figcaption></figure>
     <figure><img src="img/43_categorias.webp" alt="Lista de categorías" loading="lazy"><figcaption>Categorías con su color.</figcaption></figure>
   </div>
+  <h3>Importar y exportar en Excel</h3>
+  <p>En <span class="ruta">Productos → menú (⋮)</span> (solo administradores):</p>
+  <dl>
+    <dt>Exportar a Excel</dt><dd>Crea un libro de Excel (.xlsx) con todo tu catálogo, incluidos los productos inactivos, y abre el menú para compartir: guárdalo en Drive, mándalo por correo o ábrelo en Excel. Sirve también como plantilla para dar de alta muchos productos a la vez.</dd>
+    <dt>Importar de Excel</dt><dd>Elige el archivo y, antes de cambiar nada, la app te muestra qué va a pasar:
+      <ul>
+        <li><strong>Productos nuevos</strong>: los que no existen en tu catálogo. Marcados se crean; sin marcar se ignoran.</li>
+        <li><strong>Productos existentes con cambios</strong>: cada uno con lo que cambia (por ejemplo, <em>Precio: $46.00 → $48.50</em>). Marcados se actualizan; sin marcar quedan como están.</li>
+        <li><strong>Filas con errores</strong>: por ejemplo, sin nombre o con un precio que no es número. No se importan; corrígelas en el archivo y vuelve a importarlo.</li>
+      </ul>
+    </dd>
+    <dt>Cómo encuentra cada producto</dt><dd>Por la columna <strong>ID</strong> (la pone la exportación; déjala vacía en los productos nuevos), luego por el código de barras y al final por el nombre. Las categorías que no existen se crean.</dd>
+    <dt>Existencias</dt><dd>La existencia de los productos que ya existen <strong>no</strong> cambia, salvo que actives <strong>Ajustar la existencia a la del archivo</strong>; queda en el historial como ajuste. Actívalo solo si el archivo tiene el conteo actual: lo que se vendió después de exportarlo se perdería.</dd>
+    <dt>Celdas vacías</dt><dd>En precio, costo, existencia, unidad y las columnas de sí/no dejan el valor como está. En código de barras, descripción y categoría lo borran.</dd>
+  </dl>
+  <p class="nota">exporta primero tu catálogo y úsalo como plantilla. Al importar, todo se guarda de una vez: si algo falla, no cambia ningún producto.</p>
+  <div class="capturas">
+    <figure><img src="img/44_excel_menu.webp" alt="Menú de productos con Exportar a Excel e Importar de Excel" loading="lazy"><figcaption>Exportar e importar, en el menú de Productos.</figcaption></figure>
+    <figure><img src="img/45_importar.webp" alt="Productos nuevos y existentes antes de importar" loading="lazy"><figcaption>Elige qué crear y qué actualizar.</figcaption></figure>
+    <figure><img src="img/46_importar_ajuste.webp" alt="Ajuste de existencia, categorías nuevas y filas con errores" loading="lazy"><figcaption>Ajuste de existencia y filas con errores.</figcaption></figure>
+  </div>
 
   <!-- 5 -->
   <h2 id="usuarios">5. Administradores y cajeros</h2>
