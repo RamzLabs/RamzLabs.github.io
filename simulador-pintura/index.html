@@ -1,0 +1,240 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Política de privacidad · Simulador de Pintura</title>
+<meta name="description" content="Política de privacidad de la app Simulador de Pintura para Android. Privacy Policy of the Wall Paint Simulator Android app.">
+<link rel="icon" href="icon.png">
+<link rel="alternate" hreflang="en" href="#en">
+<style>
+  :root {
+    --bg: #f0fdfa; --fg: #10241f; --muted: #4b6b64; --card: #ffffff;
+    --accent: #0f766e; --line: #cfe9e3;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #0b1715; --fg: #e2f2ee; --muted: #93b8af; --card: #12211e; --accent: #2dd4bf; --line: #1f3833; }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--fg);
+    font: 16px/1.65 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  main { max-width: 760px; margin: 0 auto; padding: 32px 16px 64px; }
+  header { display: flex; gap: 16px; align-items: center; margin-bottom: 8px; }
+  header img { width: 64px; height: 64px; border-radius: 16px; flex: none; }
+  h1 { font-size: 1.6rem; line-height: 1.25; margin: 0; }
+  .fecha { color: var(--muted); margin: 0 0 24px; }
+  h2 { font-size: 1.15rem; margin: 32px 0 8px; color: var(--accent); }
+  p, li { margin: 0 0 10px; }
+  ul { padding-left: 22px; }
+  .resumen {
+    background: var(--card); border: 1px solid var(--line); border-radius: 12px;
+    padding: 16px 20px; margin: 16px 0 8px;
+  }
+  .resumen ul { margin: 0; }
+  a { color: var(--accent); }
+  footer { margin-top: 40px; padding-top: 16px; border-top: 1px solid var(--line); color: var(--muted); font-size: .9rem; }
+  .idiomas { margin: 4px 0 0; color: var(--muted); font-size: .95rem; }
+  .sep { border: 0; border-top: 1px solid var(--line); margin: 56px 0 32px; }
+</style>
+</head>
+<body>
+<main>
+  <section id="es">
+  <header>
+    <img src="icon.png" alt="">
+    <div>
+      <h1>Política de privacidad<br><small style="font-weight:500;font-size:1rem">Simulador de Pintura</small></h1>
+      <p class="idiomas">Español · <a href="#en" hreflang="en">English</a></p>
+    </div>
+  </header>
+  <p class="fecha">Última actualización: 16 de diciembre de 2026</p>
+
+  <p>Esta política explica qué información maneja la aplicación para Android <strong>Simulador de Pintura</strong> (en inglés, <em>Wall Paint Simulator</em>; la “App”), desarrollada por <strong>Oscar Ramírez (RamzLabs)</strong>, Guadalajara, Jalisco, México (el “Desarrollador”), y cómo se utiliza.</p>
+
+  <div class="resumen">
+    <strong>En resumen</strong>
+    <ul>
+      <li>Las paredes se buscan y se pintan <strong>dentro de tu teléfono</strong>. Tus fotos no se suben a internet y el Desarrollador no las recibe ni las puede ver.</li>
+      <li>La App guarda en tu teléfono una copia de la foto de cada proyecto, para que puedas seguir editándolo.</li>
+      <li>La foto pintada y la hoja de colores solo salen de la App cuando tú las guardas en la galería o las compartes.</li>
+      <li>La App no requiere crear una cuenta.</li>
+      <li>La App no pide permiso para leer tus fotos ni para usar la cámara: solo recibe la foto que tú eliges o la que tú tomas.</li>
+      <li>La App muestra anuncios de <strong>Google AdMob</strong>, que recopila ciertos datos del dispositivo (como el ID de publicidad) para mostrar y medir anuncios.</li>
+    </ul>
+  </div>
+
+  <h2>1. Fotos que eliges o tomas</h2>
+  <p>Para empezar un proyecto, la App abre el selector de fotos de Android (<em>Galería</em>) y solo recibe la foto que eliges. Si tocas <em>Tomar foto</em>, se abre la aplicación de cámara de tu teléfono y la App solo recibe esa foto; la App no usa la cámara por su cuenta. También puedes probar con las fotos de ejemplo que trae la App.</p>
+  <p>La App guarda una copia de la foto (reducida a 1440 píxeles por lado como máximo) en su almacenamiento privado, para que el proyecto se pueda volver a abrir y editar. Esa copia no conserva los datos que trae la foto original, como la ubicación o la fecha en que se tomó. La App no modifica ni borra tus fotos originales.</p>
+  <p>Para entregarle la foto a la App, el selector de fotos y la cámara dejan una copia temporal en la memoria caché privada de la App, a la que otras aplicaciones no pueden acceder. La App la borra en cuanto hace su propia copia. Si aun así quedara algún archivo temporal, está en esa misma caché: Android la borra cuando necesita espacio y tú puedes borrarla cuando quieras en <em>Ajustes de Android → Apps → Simulador de Pintura → Almacenamiento → Borrar caché</em>.</p>
+
+  <h2>2. Búsqueda automática de las paredes</h2>
+  <p>Para saber qué parte de la foto es una pared, un techo o una fachada, la App usa un modelo de visión por computadora que viene incluido en ella y que funciona <strong>dentro de tu teléfono</strong>, sin internet. La foto no se envía a ningún servidor. El modelo solo distingue tipos de cosas (pared, techo, puerta, ventana, mueble…); no reconoce rostros ni identifica a personas o domicilios.</p>
+  <p>Las herramientas para elegir y pintar una zona (rellenar, pincel, borrador, polígono y gotero) y el cambio de color también trabajan dentro del teléfono.</p>
+
+  <h2>3. Proyectos y colores</h2>
+  <p>La App guarda cada proyecto que creas: la copia de la foto de la sección 1, lo que el modelo encontró en ella, las superficies que marcaste con sus nombres, los colores y acabados de cada combinación, el nombre del proyecto, las fechas en que lo creaste y lo cambiaste, y una miniatura. También guarda tus colores recientes y favoritos. Las medidas que escribes en la calculadora de pintura no se guardan.</p>
+  <p>Todo se guarda en el almacenamiento privado de la App, dentro de tu teléfono. La App no tiene servidores: el Desarrollador no recibe tus proyectos ni tiene copia de ellos.</p>
+  <p>Si usas fotos de la casa de otra persona o en las que aparecen otras personas, eres responsable de contar con su autorización y de tratarlas conforme a la legislación aplicable, incluida la Ley Federal de Protección de Datos Personales en Posesión de los Particulares.</p>
+  <p>Si tienes activada la copia de seguridad de Android en tu cuenta de Google, Android puede incluir los datos de la App en esa copia para restaurarlos si cambias de teléfono o reinstalas la App. Esa copia la guarda Google en tu cuenta, según sus propias políticas, y el Desarrollador no tiene acceso a ella. Puedes desactivarla en <em>Ajustes de Android → Google → Copia de seguridad</em> (el nombre puede variar según el teléfono).</p>
+
+  <h2>4. Guardar y compartir</h2>
+  <p>Con <em>Guardar y compartir</em>, la App crea en tu teléfono la imagen de la foto pintada, una imagen del antes y después o una hoja de colores (en imagen o PDF) con la foto pintada y los códigos de cada color.</p>
+  <ul>
+    <li>Si tocas <em>Guardar en la galería</em> o <em>Hoja de colores (imagen)</em>, la imagen se guarda en la carpeta <em>Pictures/Wall Paint Simulator</em> de tu teléfono, donde la ven tu galería y las aplicaciones a las que les diste acceso a tus fotos. En Android 9 y anteriores, la App te pide antes el permiso para guardar archivos.</li>
+    <li>Si tocas <em>Compartir imagen</em>, <em>Compartir antes y después</em> u <em>Hoja de colores (PDF)</em>, se abre el menú para compartir de Android y tú eliges la aplicación o la persona que recibe el archivo.</li>
+  </ul>
+  <p>La App no envía esos archivos a ningún otro lugar.</p>
+
+  <h2>5. Preferencias</h2>
+  <p>La App guarda en tu teléfono tus preferencias, como el idioma y el modo oscuro. No salen del dispositivo.</p>
+
+  <h2>6. Publicidad (Google AdMob)</h2>
+  <p>La App usa Google AdMob para mostrar anuncios. El SDK de Google Mobile Ads puede recopilar y procesar automáticamente:</p>
+  <ul>
+    <li>El ID de publicidad de Android.</li>
+    <li>La dirección IP y la ubicación aproximada derivada de ella.</li>
+    <li>Información del dispositivo y del sistema (modelo, versión de Android, idioma).</li>
+    <li>Interacciones con los anuncios y datos de diagnóstico y rendimiento.</li>
+  </ul>
+  <p>Google usa estos datos para mostrar anuncios, medir su rendimiento, prevenir fraudes y, cuando lo permites, personalizar la publicidad. Más información:</p>
+  <ul>
+    <li><a href="https://policies.google.com/privacy" rel="noopener">Política de privacidad de Google</a></li>
+    <li><a href="https://policies.google.com/technologies/partner-sites" rel="noopener">Cómo usa Google la información de las apps que usan sus servicios</a></li>
+  </ul>
+  <p>Tus fotos y tus proyectos <strong>no</strong> se comparten con anunciantes ni se usan para publicidad.</p>
+
+  <h2>7. Consentimiento y control de los anuncios</h2>
+  <ul>
+    <li>Si te encuentras en el Espacio Económico Europeo, el Reino Unido o Suiza, la App te pedirá tu consentimiento antes de usar tus datos para anuncios personalizados. Puedes cambiar tu elección en cualquier momento desde <em>Inicio → menú (⋮) → Privacidad de anuncios</em>.</li>
+    <li>En cualquier país puedes restablecer o eliminar tu ID de publicidad, o desactivar la personalización de anuncios, en <em>Ajustes de Android → Google → Anuncios</em> (o <em>Ajustes → Seguridad y privacidad → Otros ajustes de privacidad → Anuncios</em>).</li>
+  </ul>
+
+  <h2>8. Permisos de la App</h2>
+  <ul>
+    <li><strong>Internet y estado de la red:</strong> solo para cargar anuncios. Tus proyectos se crean sin conexión y la App no envía por internet ni tus fotos ni tus proyectos.</li>
+    <li><strong>Guardar archivos (solo en Android 9 y anteriores):</strong> para guardar en <em>Pictures/Wall Paint Simulator</em> la foto pintada o la hoja de colores cuando tú lo pides. En Android 10 y posteriores no hace falta.</li>
+    <li><strong>ID de publicidad y servicios de anuncios de Android:</strong> los usa AdMob según lo descrito arriba.</li>
+    <li><strong>Mantener activo el dispositivo y servicio en primer plano:</strong> los agregan las bibliotecas de anuncios de Google para su funcionamiento interno; la App no los usa para nada más.</li>
+  </ul>
+  <p>La App no pide permiso para leer tus fotos, archivos o almacenamiento (usa el selector de fotos de Android) ni para usar la cámara (la foto la toma la aplicación de cámara de tu teléfono), y no lee tus contactos, ubicación, micrófono, llamadas ni mensajes.</p>
+
+  <h2>9. Conservación y eliminación de datos</h2>
+  <p>Tus proyectos permanecen en tu dispositivo hasta que los eliminas en la App (<em>Inicio → menú (⋮) del proyecto → Eliminar</em>; el proyecto se borra con su foto), borras los datos de la App desde los ajustes de Android (<em>Apps → Simulador de Pintura → Almacenamiento → Borrar datos</em>) o la desinstalas. Los archivos temporales que pudieran quedar (sección 1) y los que se crean para compartir están en la caché de la App y se borran al borrar la caché o los datos de la App, o al desinstalarla. Las imágenes y los PDF que guardas o compartes quedan en tu galería o en la aplicación a la que los enviaste; eliminar el proyecto o desinstalar la App no los borra. Como el Desarrollador no guarda copias, no puede recuperar tu información si se pierde. Para los datos que trata Google, consulta la política de Google.</p>
+
+  <h2>10. Seguridad</h2>
+  <p>La información se guarda en el almacenamiento privado de la App, al que otras aplicaciones no pueden acceder. Te recomendamos proteger tu teléfono con bloqueo de pantalla, sobre todo si guardas fotos de tu casa.</p>
+
+  <h2>11. Menores de edad</h2>
+  <p>La App está dirigida a adultos y no está diseñada para menores de 13 años. No recopilamos de forma intencional información de menores.</p>
+
+  <h2>12. Cambios a esta política</h2>
+  <p>Podemos actualizar esta política. Publicaremos la versión vigente en esta misma página con su fecha de actualización.</p>
+
+  <h2>13. Contacto</h2>
+  <p>Si tienes preguntas sobre esta política o sobre tus datos, escribe a <a href="mailto:oscarivanramirezruiz96@gmail.com">oscarivanramirezruiz96@gmail.com</a>.</p>
+</section>
+
+  <hr class="sep">
+
+  <section id="en" lang="en">
+  <header>
+    <img src="icon.png" alt="">
+    <div>
+      <h1>Privacy Policy<br><small style="font-weight:500;font-size:1rem">Wall Paint Simulator (Simulador de Pintura)</small></h1>
+      <p class="idiomas"><a href="#es" hreflang="es">Español</a> · English</p>
+    </div>
+  </header>
+  <p class="fecha">Last updated: December 16, 2026</p>
+
+  <p>This policy explains what information the Android app <strong>Wall Paint Simulator</strong> (in Spanish, <em>Simulador de Pintura</em>; the “App”), developed by <strong>Oscar Ramírez (RamzLabs)</strong>, Guadalajara, Jalisco, Mexico (the “Developer”), handles and how it is used.</p>
+
+  <div class="resumen">
+    <strong>In short</strong>
+    <ul>
+      <li>Walls are found and painted <strong>on your phone</strong>. Your photos are not uploaded to the internet, and the Developer does not receive them and cannot see them.</li>
+      <li>The App stores on your phone a copy of each project's photo, so you can keep editing it.</li>
+      <li>The painted photo and the color sheet only leave the App when you save them to the gallery or share them.</li>
+      <li>The App does not require an account.</li>
+      <li>The App does not ask for permission to read your photos or to use the camera: it only receives the photo you choose or the one you take.</li>
+      <li>The App shows <strong>Google AdMob</strong> ads, which collect certain device data (such as the advertising ID) to serve and measure ads.</li>
+    </ul>
+  </div>
+
+  <h2>1. Photos you choose or take</h2>
+  <p>To start a project, the App opens the Android photo picker (<em>Gallery</em>) and only receives the photo you choose. If you tap <em>Take photo</em>, your phone's camera app opens and the App only receives that photo; the App does not use the camera on its own. You can also try the sample photos included in the App.</p>
+  <p>The App stores a copy of the photo (reduced to at most 1440 pixels per side) in its private storage, so the project can be opened and edited again. That copy does not keep the data the original photo carries, such as the location or the date it was taken. The App does not modify or delete your original photos.</p>
+  <p>To hand the photo to the App, the photo picker and the camera leave a temporary copy in the App's private cache, which other apps cannot access. The App deletes it as soon as it has made its own copy. If any temporary file were still left, it is in that same cache: Android deletes it when it needs space, and you can delete it at any time in <em>Android Settings → Apps → Wall Paint Simulator → Storage → Clear cache</em>.</p>
+
+  <h2>2. Automatic wall detection</h2>
+  <p>To know which part of the photo is a wall, a ceiling or a facade, the App uses a computer vision model that is included in it and runs <strong>on your phone</strong>, without internet. The photo is not sent to any server. The model only tells types of things apart (wall, ceiling, door, window, furniture…); it does not recognize faces or identify people or addresses.</p>
+  <p>The tools for selecting and painting an area (fill, brush, eraser, polygon and eyedropper) and the color change also work on the phone.</p>
+
+  <h2>3. Projects and colors</h2>
+  <p>The App stores each project you create: the copy of the photo from section 1, what the model found in it, the surfaces you marked with their names, the colors and finishes of each color scheme, the project name, the dates you created and changed it, and a thumbnail. It also stores your recent and favorite colors. The measurements you enter in the paint calculator are not stored.</p>
+  <p>Everything is stored in the App's private storage, on your phone. The App has no servers: the Developer does not receive your projects and has no copy of them.</p>
+  <p>If you use photos of someone else's home or photos that show other people, you are responsible for having their permission and for handling them in accordance with the applicable law.</p>
+  <p>If Android backup is turned on in your Google account, Android may include the App's data in that backup so it can be restored if you change phones or reinstall the App. That backup is stored by Google in your account, under its own policies, and the Developer has no access to it. You can turn it off in <em>Android Settings → Google → Backup</em> (the name may vary by phone).</p>
+
+  <h2>4. Saving and sharing</h2>
+  <p>With <em>Save and share</em>, the App creates on your phone the image of the painted photo, a before-and-after image, or a color sheet (image or PDF) with the painted photo and the codes of each color.</p>
+  <ul>
+    <li>If you tap <em>Save to gallery</em> or <em>Color sheet (image)</em>, the image is saved in your phone's <em>Pictures/Wall Paint Simulator</em> folder, where your gallery and the apps you have given access to your photos can see it. On Android 9 and earlier, the App first asks for permission to save files.</li>
+    <li>If you tap <em>Share image</em>, <em>Share before and after</em> or <em>Color sheet (PDF)</em>, the Android share menu opens and you choose the app or person who receives the file.</li>
+  </ul>
+  <p>The App does not send those files anywhere else.</p>
+
+  <h2>5. Preferences</h2>
+  <p>The App stores your preferences on your phone, such as the language and dark mode. They do not leave the device.</p>
+
+  <h2>6. Advertising (Google AdMob)</h2>
+  <p>The App uses Google AdMob to show ads. The Google Mobile Ads SDK may automatically collect and process:</p>
+  <ul>
+    <li>The Android advertising ID.</li>
+    <li>The IP address and the approximate location derived from it.</li>
+    <li>Device and system information (model, Android version, language).</li>
+    <li>Ad interactions and diagnostic and performance data.</li>
+  </ul>
+  <p>Google uses this data to show ads, measure their performance, prevent fraud and, when you allow it, personalize advertising. More information:</p>
+  <ul>
+    <li><a href="https://policies.google.com/privacy" rel="noopener">Google Privacy Policy</a></li>
+    <li><a href="https://policies.google.com/technologies/partner-sites" rel="noopener">How Google uses information from sites or apps that use its services</a></li>
+  </ul>
+  <p>Your photos and your projects are <strong>not</strong> shared with advertisers or used for advertising.</p>
+
+  <h2>7. Ad consent and controls</h2>
+  <ul>
+    <li>If you are in the European Economic Area, the United Kingdom or Switzerland, the App will ask for your consent before using your data for personalized ads. You can change your choice at any time from <em>Home → menu (⋮) → Ad privacy</em>.</li>
+    <li>In any country you can reset or delete your advertising ID, or turn off ad personalization, in <em>Android Settings → Google → Ads</em> (or <em>Settings → Security &amp; privacy → More privacy settings → Ads</em>).</li>
+  </ul>
+
+  <h2>8. App permissions</h2>
+  <ul>
+    <li><strong>Internet and network state:</strong> only to load ads. Your projects are created offline and the App does not send your photos or your projects over the internet.</li>
+    <li><strong>Save files (only on Android 9 and earlier):</strong> to save the painted photo or the color sheet in <em>Pictures/Wall Paint Simulator</em> when you ask for it. It is not needed on Android 10 and later.</li>
+    <li><strong>Advertising ID and Android ad services:</strong> used by AdMob as described above.</li>
+    <li><strong>Keep the device awake and foreground service:</strong> added by Google's ads libraries for their internal operation; the App does not use them for anything else.</li>
+  </ul>
+  <p>The App does not ask for permission to read your photos, files or storage (it uses the Android photo picker) or to use the camera (the photo is taken by your phone's camera app), and does not read your contacts, location, microphone, calls or messages.</p>
+
+  <h2>9. Data retention and deletion</h2>
+  <p>Your projects stay on your device until you delete them in the App (<em>Home → the project's menu (⋮) → Delete</em>; the project is deleted with its photo), clear the App's data in Android settings (<em>Apps → Wall Paint Simulator → Storage → Clear data</em>) or uninstall it. Any temporary files that may be left (section 1) and the ones created for sharing are in the App's cache and are deleted when you clear the cache or the App's data, or uninstall it. The images and PDFs you save or share stay in your gallery or in the app you sent them to; deleting the project or uninstalling the App does not delete them. Because the Developer keeps no copies, it cannot recover your information if it is lost. For data processed by Google, see Google's policy.</p>
+
+  <h2>10. Security</h2>
+  <p>The information is stored in the App's private storage, which other apps cannot access. We recommend protecting your phone with a screen lock, especially if you keep photos of your home.</p>
+
+  <h2>11. Children</h2>
+  <p>The App is intended for adults and is not designed for children under 13. We do not knowingly collect information from children.</p>
+
+  <h2>12. Changes to this policy</h2>
+  <p>We may update this policy. The current version will be posted on this page with its update date.</p>
+
+  <h2>13. Contact</h2>
+  <p>If you have questions about this policy or your data, write to <a href="mailto:oscarivanramirezruiz96@gmail.com">oscarivanramirezruiz96@gmail.com</a>.</p>
+</section>
+  <footer><a href="../">← Otras apps de RamzLabs / Other RamzLabs apps</a> · <a href="terminos/">Términos de servicio / Terms of Service</a> · © 2026 Oscar Ramírez</footer>
+</main>
+</body>
+</html>
