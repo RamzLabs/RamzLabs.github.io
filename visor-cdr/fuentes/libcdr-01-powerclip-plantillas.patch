@@ -1,0 +1,1092 @@
+--- a/src/lib/CDRCollector.h
++++ b/src/lib/CDRCollector.h
+@@ -34,6 +34,9 @@
+   CDRParserState();
+   ~CDRParserState();
+   std::map<unsigned, librevenge::RVNGBinaryData> m_bmps;
++  // the PNG previews a file brings: of each page's sheet (page number from 1) and, as 0, of the
++  // whole drawing of the first page (see CDRContentCollector::_previewShape)
++  std::map<unsigned, librevenge::RVNGBinaryData> m_previews;
+   std::set<unsigned> m_monoBmps;   // the 1-bit (black and white) ones: coloured by the object using them
+   std::map<unsigned, CDRPattern> m_patterns;
+   std::map<unsigned, librevenge::RVNGBinaryData> m_vects;
+@@ -72,6 +75,8 @@
+   virtual void collectObject(unsigned level) = 0;
+   virtual void collectGroup(unsigned level) = 0;
+   virtual void collectVect(unsigned level) = 0;
++  virtual void collectClip(unsigned level) = 0;
++  virtual void collectClipId(unsigned id) = 0;
+   virtual void collectOtherList() = 0;
+   virtual void collectPath(const CDRPath &path) = 0;
+   virtual void collectLevel(unsigned level) = 0;
+@@ -93,6 +98,11 @@
+   virtual void collectPpdt(const std::vector<std::pair<double, double> > &points, const std::vector<unsigned> &knotVector) = 0;
+   virtual void collectFillTransform(const CDRTransforms &fillTrafos) = 0;
+   virtual void collectFillOpacity(double opacity) = 0;
++  // an object's transparency (X6 on): its shares at the light and the dark end of its fill
++  // (fillId: uniform, fountain or bitmap), the merge mode and what it applies to
++  virtual void collectLens(double start, double end, unsigned mergeMode, unsigned applyTo, unsigned fillId) = 0;
++  virtual void collectLensTransform(const CDRTransforms &lensTrafos) = 0;
++  virtual void collectLiveEffect() = 0;
+   virtual void collectPolygon() = 0;
+   virtual void collectSpline() = 0;
+   virtual void collectColorProfile(const std::vector<unsigned char> &profile) = 0;
+--- a/src/lib/CDRStylesCollector.h
++++ b/src/lib/CDRStylesCollector.h
+@@ -36,6 +36,8 @@
+   void collectObject(unsigned) override {}
+   void collectGroup(unsigned) override {}
+   void collectVect(unsigned) override {}
++  void collectClip(unsigned) override {}
++  void collectClipId(unsigned) override {}
+   void collectOtherList() override {}
+   void collectPath(const CDRPath &) override {}
+   void collectLevel(unsigned) override {}
+@@ -56,6 +58,9 @@
+   void collectPpdt(const std::vector<std::pair<double, double> > &, const std::vector<unsigned> &) override {}
+   void collectFillTransform(const CDRTransforms &) override {}
+   void collectFillOpacity(double) override {}
++  void collectLens(double, double, unsigned, unsigned, unsigned) override {}
++  void collectLensTransform(const CDRTransforms &) override {}
++  void collectLiveEffect() override {}
+   void collectPolygon() override {}
+   void collectSpline() override {}
+   void collectColorProfile(const std::vector<unsigned char> &profile) override;
+--- a/src/lib/CDRContentCollector.h
++++ b/src/lib/CDRContentCollector.h
+@@ -39,6 +39,8 @@
+   void collectObject(unsigned level) override;
+   void collectGroup(unsigned level) override;
+   void collectVect(unsigned level) override;
++  void collectClip(unsigned level) override;
++  void collectClipId(unsigned id) override;
+   void collectOtherList() override;
+   void collectPath(const CDRPath &path) override;
+   void collectLevel(unsigned level) override;
+@@ -58,6 +60,9 @@
+   void collectPpdt(const std::vector<std::pair<double, double> > &points, const std::vector<unsigned> &knotVector) override;
+   void collectFillTransform(const CDRTransforms &fillTrafo) override;
+   void collectFillOpacity(double opacity) override;
++  void collectLens(double start, double end, unsigned mergeMode, unsigned applyTo, unsigned fillId) override;
++  void collectLensTransform(const CDRTransforms &lensTrafos) override;
++  void collectLiveEffect() override;
+   void collectPolygon() override;
+   void collectSpline() override;
+   void collectColorProfile(const std::vector<unsigned char> &) override {}
+@@ -118,12 +123,27 @@
+   CDRFillStyle m_currentFillStyle;
+   CDRLineStyle m_currentLineStyle;
+   unsigned m_spnd;
++  // PowerClip: the contents of each container are a group of the document's LIST clpt, numbered
++  // by its spnd; a container refers to it by that number (loda argument 0x1f45)
++  struct Clip
++  {
++    std::vector<CDROutputElementList> elements;
++    CDRPage page;
++  };
++  unsigned m_currentClipLevel, m_clipSpnd, m_currentClipId;
++  std::map<unsigned, Clip> m_clips;
++  std::stack<CDROutputElementList> m_clipOutputElementsStack;
++  std::queue<CDROutputElementList> m_clipOutputElementsQueue;
+   unsigned m_currentObjectLevel, m_currentGroupLevel, m_currentVectLevel, m_currentPageLevel, m_currentStyleId;
+   CDRImage m_currentImage;
+   bool m_currentImageMono;   // a 1-bit bitmap (see _monoImage)
+   const std::vector<CDRTextLine> *m_currentText;
+   bool m_currentTextObjectStyle;   // its characters take the object's fill and outline (see collectArtisticText)
+   CDRBox m_currentBBox;
++  // the bounding box CorelDRAW stored for the page's whole drawing (the page's own bbox record)
++  CDRBox m_pageBBox;
++  bool m_pageBBoxPending, m_hasPageBBox;
++  librevenge::RVNGPropertyList m_pageProps;   // (the page is started when its drawing is complete)
+   CDRBox m_currentTextBox;
+ 
+   CDRPath m_currentPath;
+@@ -146,6 +166,30 @@
+   std::map<std::shared_ptr<const CDRPath>, librevenge::RVNGString> m_markerPaths;
+   CDRSplineData m_splineData;
+   double m_fillOpacity;
++  struct Lens
++  {
++    bool set;
++    double start, end;
++    unsigned mergeMode, applyTo, fillId;
++    Lens() : set(false), start(0.0), end(1.0), mergeMode(0), applyTo(2), fillId(0) {}
++  };
++  Lens m_lens;
++  CDRTransforms m_lensTransforms;
++  void _lensProperties(librevenge::RVNGPropertyList &propList);
++  void _flushGroupShape();
++  // the open groups: whether one is a live effect, what had been drawn when it started, its box
++  struct GroupInfo
++  {
++    bool live;
++    unsigned long drawn;
++    CDRBox bbox;
++    GroupInfo() : live(false), drawn(0), bbox() {}
++  };
++  std::stack<GroupInfo> m_groupInfos;
++  unsigned long m_drawnCount;
++  void _previewShape(const CDRBox &bbox);
++  void _lensObjectProperties(librevenge::RVNGPropertyList &propList);
++  void _tileMatrix(librevenge::RVNGPropertyList &propList, const CDRImageFill &fill, const CDRTransforms &fillTrafos);
+   bool m_reverseOrder;
+ 
+   CDRParserState &m_ps;
+--- a/src/lib/CDRContentCollector.cpp
++++ b/src/lib/CDRContentCollector.cpp
+@@ -12,6 +12,7 @@
+ #include <algorithm>
+ #include <cmath>
+ #include <cstdint>
++#include <cstdlib>
+ #include <limits>
+ #include <string>
+ #include <utility>
+@@ -188,12 +189,14 @@
+                                                  bool reverseOrder)
+   : m_painter(painter), m_isDocumentStarted(false), m_isPageProperties(false), m_isPageStarted(false),
+     m_ignorePage(false), m_page(ps.m_pages[0]), m_pageIndex(0), m_currentFillStyle(), m_currentLineStyle(),
+-    m_spnd(0), m_currentObjectLevel(0), m_currentGroupLevel(0), m_currentVectLevel(0), m_currentPageLevel(0),
++    m_pageBBox(), m_pageBBoxPending(false), m_hasPageBBox(false), m_pageProps(),
++    m_spnd(0), m_currentClipLevel(0), m_clipSpnd(0), m_currentClipId(0), m_clips(),
++    m_clipOutputElementsStack(), m_clipOutputElementsQueue(), m_currentObjectLevel(0), m_currentGroupLevel(0), m_currentVectLevel(0), m_currentPageLevel(0),
+     m_currentStyleId(0), m_currentImage(), m_currentImageMono(false), m_currentText(nullptr), m_currentTextObjectStyle(false), m_currentBBox(), m_currentTextBox(), m_currentPath(),
+     m_currentTransforms(), m_fillTransforms(), m_polygon(), m_isInPolygon(false), m_isInSpline(false),
+     m_outputElementsStack(nullptr), m_contentOutputElementsStack(), m_fillOutputElementsStack(),
+     m_outputElementsQueue(nullptr), m_contentOutputElementsQueue(), m_fillOutputElementsQueue(),
+-    m_groupLevels(), m_groupTransforms(), m_writtenStartMarker(), m_writtenEndMarker(), m_markerPaths(), m_splineData(), m_fillOpacity(1.0), m_reverseOrder(reverseOrder),
++    m_groupLevels(), m_groupTransforms(), m_writtenStartMarker(), m_writtenEndMarker(), m_markerPaths(), m_splineData(), m_fillOpacity(1.0), m_lens(), m_lensTransforms(), m_groupInfos(), m_drawnCount(0), m_reverseOrder(reverseOrder),
+     m_ps(ps)
+ {
+   m_outputElementsStack = &m_contentOutputElementsStack;
+@@ -235,11 +238,10 @@
+     return;
+   if (!m_isDocumentStarted)
+     _startDocument();
+-  librevenge::RVNGPropertyList propList;
+-  propList.insert("svg:width", width);
+-  propList.insert("svg:height", height);
+-  if (m_painter)
+-    m_painter->startPage(propList);
++  // (told to the painter in _endPage, with the bounds of the page's drawing)
++  m_pageProps.clear();
++  m_pageProps.insert("svg:width", width);
++  m_pageProps.insert("svg:height", height);
+   m_isPageStarted = true;
+ }
+ 
+@@ -253,6 +255,17 @@
+ {
+   if (!m_isPageStarted)
+     return;
++  if (m_hasPageBBox && !CDR_ALMOST_ZERO(m_pageBBox.getWidth()) && !CDR_ALMOST_ZERO(m_pageBBox.getHeight()))
++  {
++    // the bounds of the whole drawing on the output page (libcdr's own): designs often go past
++    // the page, and a viewer may want to show all of them
++    m_pageProps.insert("libcdr:content-x", m_pageBBox.getMinX() - m_page.offsetX);
++    m_pageProps.insert("libcdr:content-y", m_page.height - (m_pageBBox.getMinY() + m_pageBBox.getHeight() - m_page.offsetY));
++    m_pageProps.insert("libcdr:content-width", m_pageBBox.getWidth());
++    m_pageProps.insert("libcdr:content-height", m_pageBBox.getHeight());
++  }
++  if (m_painter)
++    m_painter->startPage(m_pageProps);
+   while (!m_contentOutputElementsStack.empty())
+   {
+     m_contentOutputElementsStack.top().draw(m_painter);
+@@ -274,14 +287,29 @@
+   m_ignorePage = false;
+   m_currentPageLevel = level;
+   m_page = _page(m_pageIndex++);
++  m_pageBBoxPending = true;
++  m_hasPageBBox = false;
+ 
+ }
+ 
++// A group with a shape of its own (a table's cell: its outline comes with the group, before the
++// objects in it): drawn when the next object or group starts or the group ends.
++void libcdr::CDRContentCollector::_flushGroupShape()
++{
++  if (!m_currentObjectLevel && !m_currentPath.empty())
++    _flushCurrentPath();
++}
++
+ void libcdr::CDRContentCollector::collectObject(unsigned level)
+ {
+-  if (!m_isPageStarted && !m_currentVectLevel && !m_ignorePage)
++  if (!m_isPageStarted && !m_currentVectLevel && !m_currentClipLevel && !m_ignorePage)
+     _startPage(m_page.width, m_page.height);
++  _flushGroupShape();
++  m_splineData.clear();
++  m_isInSpline = false;
+   m_currentObjectLevel = level;
++  m_currentClipId = 0;
++  m_pageBBoxPending = false;
+   m_currentFillStyle = CDRFillStyle();
+   m_currentLineStyle = CDRLineStyle();
+   m_currentStyleId = 0;
+@@ -290,8 +318,14 @@
+ 
+ void libcdr::CDRContentCollector::collectGroup(unsigned level)
+ {
+-  if (!m_isPageStarted && !m_currentVectLevel && !m_ignorePage)
++  if (!m_isPageStarted && !m_currentVectLevel && !m_currentClipLevel && !m_ignorePage)
+     _startPage(m_page.width, m_page.height);
++  _flushGroupShape();
++  m_currentFillStyle = CDRFillStyle();
++  m_currentLineStyle = CDRLineStyle();
++  m_currentStyleId = 0;
++  m_splineData.clear();
++  m_isInSpline = false;
+   CDROutputElementList outputElement;
+   if (m_reverseOrder)
+   {
+@@ -307,6 +341,10 @@
+   }
+   m_groupLevels.push(level);
+   m_groupTransforms.push(CDRTransforms());
++  GroupInfo info;
++  info.drawn = m_drawnCount;
++  m_groupInfos.push(info);
++  m_pageBBoxPending = false;
+ }
+ 
+ void libcdr::CDRContentCollector::collectVect(unsigned level)
+@@ -318,8 +356,24 @@
+   m_page.height = 0.0;
+   m_page.offsetX = 0.0;
+   m_page.offsetY = 0.0;
++}
++
++// The contents of the PowerClip containers (LIST clpt, in the document before its pages): each
++// group is kept under its number until a container asks for it (see _flushCurrentPath).
++void libcdr::CDRContentCollector::collectClip(unsigned level)
++{
++  m_currentClipLevel = level;
++  m_clipSpnd = 0;
++  m_outputElementsStack = &m_clipOutputElementsStack;
++  m_outputElementsQueue = &m_clipOutputElementsQueue;
++  m_page = _page(m_pageIndex ? m_pageIndex-1 : 0);
+ }
+ 
++void libcdr::CDRContentCollector::collectClipId(unsigned id)
++{
++  m_currentClipId = id;
++}
++
+ void libcdr::CDRContentCollector::collectFlags(unsigned flags, bool considerFlags)
+ {
+   if (m_isPageProperties && !(flags & 0x00ff0000))
+@@ -405,6 +459,7 @@
+     librevenge::RVNGPropertyList style;
+     _fillProperties(style);
+     _lineProperties(style);
++    _lensProperties(style);
+     if (m_currentImage.getImage().size() && m_currentImageMono)
+     {
+       // a 1-bit bitmap's fill and outline are its colours (see _monoImage), not drawn
+@@ -523,9 +578,49 @@
+         outputPath.append(std::move(node));
+       if (m_currentImage.getImage().size() && hasClosed)
+         imageClip = outputPath;
+-      librevenge::RVNGPropertyList propList;
+-      propList.insert("svg:d", std::move(outputPath));
+-      outputElement.addPath(std::move(propList));
++      const auto clip = m_currentClipId ? m_clips.find(m_currentClipId) : m_clips.end();
++      if (clip != m_clips.end() && hasClosed && !clip->second.elements.empty())
++      {
++        // A PowerClip container: its contents show only inside its outline (libcdr's own
++        // libcdr:clip-path on a layer), over its fill and under its outline. The contents were
++        // placed on the page that was current when they were read: moved if this one differs.
++        librevenge::RVNGPropertyList layer;
++        layer.insert("libcdr:clip-path", outputPath);
++        const CDRPage &from = clip->second.page;
++        const double dx = from.offsetX - m_page.offsetX;
++        const double dy = (m_page.height + m_page.offsetY) - (from.height + from.offsetY);
++        if (!CDR_ALMOST_ZERO(dx) || !CDR_ALMOST_ZERO(dy))
++        {
++          layer.insert("libcdr:translate-x", dx);
++          layer.insert("libcdr:translate-y", dy);
++        }
++        const bool hasStroke = style["draw:stroke"] && style["draw:stroke"]->getStr() != "none";
++        librevenge::RVNGPropertyList fillOnly(style);
++        fillOnly.insert("draw:stroke", "none");
++        CDROutputElementList clipped;
++        clipped.addStyle(fillOnly);
++        librevenge::RVNGPropertyList propList;
++        propList.insert("svg:d", outputPath);
++        clipped.addPath(propList);
++        clipped.addStartGroup(layer);
++        for (const auto &element : clip->second.elements)
++          clipped.append(element);
++        clipped.addEndGroup();
++        if (hasStroke)
++        {
++          librevenge::RVNGPropertyList strokeOnly(style);
++          strokeOnly.insert("draw:fill", "none");
++          clipped.addStyle(strokeOnly);
++          clipped.addPath(propList);
++        }
++        outputElement = clipped;
++      }
++      else
++      {
++        librevenge::RVNGPropertyList propList;
++        propList.insert("svg:d", std::move(outputPath));
++        outputElement.addPath(std::move(propList));
++      }
+     }
+     m_currentPath.clear();
+   }
+@@ -612,6 +707,7 @@
+     // imported PDF): it shows only inside it (libcdr's own: librevenge has no clip for images)
+     if (imageClip.count())
+       propList.insert("libcdr:clip-path", imageClip);
++    _lensObjectProperties(propList);
+     if (image.size())   // (empty: a 1-bit bitmap with nothing to show)
+       outputElement.addGraphicObject(propList);
+   }
+@@ -722,6 +818,7 @@
+     textFrameProps.insert("fo:padding-bottom", 0.0);
+     textFrameProps.insert("fo:padding-left", 0.0);
+     textFrameProps.insert("fo:padding-right", 0.0);
++    _lensObjectProperties(textFrameProps);
+     outputElement.addStartTextObject(textFrameProps);
+     for (const auto &i : *m_currentText)
+     {
+@@ -835,6 +932,7 @@
+   m_currentImageMono = false;
+   if (!outputElement.empty())
+   {
++    ++m_drawnCount;
+     if (m_reverseOrder)
+       m_outputElementsStack->push(outputElement);
+     else
+@@ -843,6 +941,8 @@
+   m_currentTransforms.clear();
+   m_fillTransforms = libcdr::CDRTransforms();
+   m_fillOpacity = 1.0;
++  m_lens = Lens();
++  m_lensTransforms = libcdr::CDRTransforms();
+   m_currentText = nullptr;
+   m_currentTextObjectStyle = false;
+ }
+@@ -853,6 +953,8 @@
+     m_currentTransforms = transforms;
+   else if (!m_groupLevels.empty() && considerGroupTransform)
+     m_groupTransforms.top() = transforms;
++  else if (!m_groupLevels.empty() && !m_currentPath.empty())   // (a group's own shape)
++    m_currentTransforms = transforms;
+ }
+ 
+ void libcdr::CDRContentCollector::collectFillTransform(const CDRTransforms &fillTrafos)
+@@ -867,8 +969,17 @@
+     _flushCurrentPath();
+     m_currentObjectLevel = 0;
+   }
++  if (!m_groupLevels.empty() && level <= m_groupLevels.top())
++    _flushGroupShape();
+   while (!m_groupLevels.empty() && level <= m_groupLevels.top())
+   {
++    if (!m_groupInfos.empty())
++    {
++      const GroupInfo info = m_groupInfos.top();
++      m_groupInfos.pop();
++      if (info.live && info.drawn == m_drawnCount)
++        _previewShape(info.bbox);
++    }
+     CDROutputElementList outputElement;
+     // since the CDR objects are drawn in reverse order, reverse group marks too
+     if (m_reverseOrder)
+@@ -932,6 +1043,31 @@
+     m_page.offsetX = 0.0;
+     m_page.offsetY = 0.0;
+   }
++  if (m_currentClipLevel && m_groupLevels.empty() && (!m_clipOutputElementsStack.empty() || !m_clipOutputElementsQueue.empty()))
++  {
++    // a contents group is complete: keep its elements, in drawing order
++    Clip clip;
++    clip.page = m_page;
++    while (!m_clipOutputElementsStack.empty())
++    {
++      clip.elements.push_back(m_clipOutputElementsStack.top());
++      m_clipOutputElementsStack.pop();
++    }
++    while (!m_clipOutputElementsQueue.empty())
++    {
++      clip.elements.push_back(m_clipOutputElementsQueue.front());
++      m_clipOutputElementsQueue.pop();
++    }
++    if (m_clipSpnd)
++      m_clips[m_clipSpnd] = std::move(clip);
++    m_clipSpnd = 0;
++  }
++  if (m_currentClipLevel && level <= m_currentClipLevel)
++  {
++    m_currentClipLevel = 0;
++    m_outputElementsStack = &m_contentOutputElementsStack;
++    m_outputElementsQueue = &m_contentOutputElementsQueue;
++  }
+   if (level <= m_currentVectLevel)
+   {
+     m_currentVectLevel = 0;
+@@ -1264,6 +1400,8 @@
+             propList.insert("svg:height", m_currentFillStyle.imageFill.height * scaleY);
+           }
+           propList.insert("draw:fill-image-ref-point", "bottom-left");
++          if (!m_currentFillStyle.imageFill.isRelative)
++            _tileMatrix(propList, m_currentFillStyle.imageFill, m_fillTransforms);
+           if (m_currentFillStyle.imageFill.isRelative)
+           {
+             if (!CDR_ALMOST_ZERO(m_currentFillStyle.imageFill.xOffset) && !CDR_ALMOST_ZERO(m_currentFillStyle.imageFill.xOffset))
+@@ -1625,9 +1763,346 @@
+   m_fillOpacity = opacity;
+ }
+ 
++void libcdr::CDRContentCollector::collectLens(double start, double end, unsigned mergeMode, unsigned applyTo, unsigned fillId)
++{
++  m_lens.set = true;
++  m_lens.start = start;
++  m_lens.end = end;
++  m_lens.mergeMode = mergeMode;
++  m_lens.applyTo = applyTo;
++  m_lens.fillId = fillId;
++}
++
++void libcdr::CDRContentCollector::collectLiveEffect()
++{
++  if (!m_currentObjectLevel && !m_groupInfos.empty())
++  {
++    m_groupInfos.top().live = true;
++    m_groupInfos.top().bbox = m_currentBBox;
++  }
++}
++
++// A live effect CorelDRAW draws itself and keeps no result of (2024's painterly brushes and
++// frames): nothing to draw it from, so the part of the file's own preview that lies in its box
++// is shown there, coarse as it is. The thumbnail is a picture of the first page's whole drawing
++// (the page's box, when their proportions agree) and the other previews, of each page's sheet;
++// only what is darker than what lies below is kept of it, which leaves out its
++// white paper and the objects below the effect, drawn already and finer.
++void libcdr::CDRContentCollector::_previewShape(const CDRBox &bbox)
++{
++  if (m_currentVectLevel || m_currentClipLevel || m_pageIndex < 2)
++    return;
++  if (CDR_ALMOST_ZERO(bbox.getWidth()) || CDR_ALMOST_ZERO(bbox.getHeight()) ||
++      CDR_ALMOST_ZERO(m_page.width) || CDR_ALMOST_ZERO(m_page.height))
++    return;
++  librevenge::RVNGPropertyList propList;
++  auto preview = m_ps.m_previews.end();
++  if (m_pageIndex == 2 && m_hasPageBBox && !CDR_ALMOST_ZERO(m_pageBBox.getWidth()) && !CDR_ALMOST_ZERO(m_pageBBox.getHeight()))
++  {
++    preview = m_ps.m_previews.find(0);
++    // (a PNG's size: big-endian, after its signature and the header chunk's name)
++    if (preview != m_ps.m_previews.end() && preview->second.size() > 24)
++    {
++      const unsigned char *png = preview->second.getDataBuffer();
++      const double width = double((png[16] << 24) | (png[17] << 16) | (png[18] << 8) | png[19]);
++      const double height = double((png[20] << 24) | (png[21] << 16) | (png[22] << 8) | png[23]);
++      const double ratio = m_pageBBox.getWidth() / m_pageBBox.getHeight();
++      if (height < 1.0 || width < 1.0 || fabs(width / height - ratio) > 0.03 * ratio)
++        preview = m_ps.m_previews.end();
++    }
++    else
++      preview = m_ps.m_previews.end();
++    if (preview != m_ps.m_previews.end())
++    {
++      propList.insert("svg:x", m_pageBBox.getMinX() - m_page.offsetX);
++      propList.insert("svg:y", m_page.height - (m_pageBBox.getMinY() + m_pageBBox.getHeight() - m_page.offsetY));
++      propList.insert("svg:width", m_pageBBox.getWidth());
++      propList.insert("svg:height", m_pageBBox.getHeight());
++    }
++  }
++  if (preview == m_ps.m_previews.end())
++  {
++    preview = m_ps.m_previews.find(m_pageIndex - 1);
++    if (preview == m_ps.m_previews.end() || !preview->second.size())
++      return;
++    propList.insert("svg:x", 0.0);
++    propList.insert("svg:y", 0.0);
++    propList.insert("svg:width", m_page.width);
++    propList.insert("svg:height", m_page.height);
++  }
++  propList.insert("librevenge:mime-type", "image/png");
++  propList.insert("office:binary-data", preview->second);
++  propList.insert("libcdr:blend-mode", "darken");
++  const double x0 = bbox.getMinX() - m_page.offsetX, x1 = x0 + bbox.getWidth();
++  const double y0 = m_page.height - (bbox.getMinY() + bbox.getHeight() - m_page.offsetY), y1 = y0 + bbox.getHeight();
++  const double corners[4][2] = { { x0, y0 }, { x1, y0 }, { x1, y1 }, { x0, y1 } };
++  librevenge::RVNGPropertyListVector clip;
++  for (int i = 0; i < 4; ++i)
++  {
++    librevenge::RVNGPropertyList node;
++    node.insert("librevenge:path-action", i ? "L" : "M");
++    node.insert("svg:x", corners[i][0]);
++    node.insert("svg:y", corners[i][1]);
++    clip.append(node);
++  }
++  librevenge::RVNGPropertyList close;
++  close.insert("librevenge:path-action", "Z");
++  clip.append(close);
++  propList.insert("libcdr:clip-path", clip);
++  CDROutputElementList outputElement;
++  outputElement.addGraphicObject(propList);
++  ++m_drawnCount;
++  if (m_reverseOrder)
++    m_outputElementsStack->push(outputElement);
++  else
++    m_outputElementsQueue->push(outputElement);
++}
++
++// (a bitmap or a text: the opacity and the blend mode of the whole object)
++void libcdr::CDRContentCollector::_lensObjectProperties(librevenge::RVNGPropertyList &propList)
++{
++  if (!m_lens.set)
++    return;
++  librevenge::RVNGPropertyList lens;
++  _lensProperties(lens);
++  if (lens["libcdr:blend-mode"])
++    propList.insert("libcdr:blend-mode", lens["libcdr:blend-mode"]->getStr());
++  const librevenge::RVNGProperty *opacity = lens["libcdr:opacity"] ? lens["libcdr:opacity"] : lens["draw:opacity"];
++  if (opacity)
++    propList.insert("libcdr:opacity", opacity->getDouble(), librevenge::RVNG_PERCENT);
++}
++
++void libcdr::CDRContentCollector::collectLensTransform(const CDRTransforms &lensTrafos)
++{
++  m_lensTransforms = lensTrafos;
++}
++
++// Where one tile of a bitmap fill lies on the page (libcdr's own properties: ODF only has a
++// reference point): the tile's lower left corner is at the fill transform's place in the object's
++// own coordinates. A matrix from the unit square (the image, its top left at the origin) to
++// inches on the page.
++void libcdr::CDRContentCollector::_tileMatrix(librevenge::RVNGPropertyList &propList, const CDRImageFill &fill, const CDRTransforms &fillTrafos)
++{
++  if (fill.width <= 0.0 || fill.height <= 0.0)
++    return;
++  const auto toPage = [this](double &x, double &y)
++  {
++    m_currentTransforms.applyToPoint(x, y);
++    if (!m_groupTransforms.empty())
++      m_groupTransforms.top().applyToPoint(x, y);
++    x -= m_page.offsetX;
++    y = m_page.height - (y - m_page.offsetY);
++  };
++  // the tile's corners in the object's coordinates: lower left, lower right, upper left
++  double x0 = 0.0, y0 = 0.0, x1 = fill.width, y1 = 0.0, x2 = 0.0, y2 = fill.height;
++  fillTrafos.applyToPoint(x0, y0);
++  fillTrafos.applyToPoint(x1, y1);
++  fillTrafos.applyToPoint(x2, y2);
++  toPage(x0, y0);
++  toPage(x1, y1);
++  toPage(x2, y2);
++  if (!(fill.flags & 0x04))   // the tile keeps its size when the object is stretched
++  {
++    const double lu = sqrt((x1 - x0)*(x1 - x0) + (y1 - y0)*(y1 - y0));
++    const double lv = sqrt((x2 - x0)*(x2 - x0) + (y2 - y0)*(y2 - y0));
++    if (lu <= 0.0 || lv <= 0.0)
++      return;
++    x1 = x0 + (x1 - x0) * fill.width / lu;
++    y1 = y0 + (y1 - y0) * fill.width / lu;
++    x2 = x0 + (x2 - x0) * fill.height / lv;
++    y2 = y0 + (y2 - y0) * fill.height / lv;
++  }
++  // (the image's top left is the tile's upper left)
++  const double m[6] = { x1 - x0, y1 - y0, x0 - x2, y0 - y2, x2, y2 };
++  const double det = m[0]*m[3] - m[1]*m[2];
++  for (double v : m)
++    if (!std::isfinite(v))
++      return;
++  if (fabs(det) < 1e-12)
++    return;
++  static const char *const names[6] = { "libcdr:tile-a", "libcdr:tile-b", "libcdr:tile-c", "libcdr:tile-d", "libcdr:tile-e", "libcdr:tile-f" };
++  for (int i = 0; i < 6; ++i)
++    propList.insert(names[i], m[i], librevenge::RVNG_GENERIC);
++}
++
++// An object's transparency (libcdr's own properties, ODF has only a fill opacity):
++// libcdr:opacity for the whole object, libcdr:blend-mode (a CSS mix-blend-mode) and libcdr:mask,
++// a fill whose lightness is the object's opacity at each place (a fountain or a bitmap
++// transparency: a drop shadow is a black shape with a bitmap one).
++void libcdr::CDRContentCollector::_lensProperties(librevenge::RVNGPropertyList &propList)
++{
++  if (!m_lens.set)
++    return;
++  static const struct
++  {
++    unsigned mode;
++    const char *name;
++  } modes[] =
++  {
++    { 9, "multiply" }, { 11, "lighten" }, { 12, "darken" }, { 14, "color" }, { 15, "hue" },
++    { 16, "saturation" }, { 17, "luminosity" }, { 24, "difference" }, { 28, "screen" },
++    { 29, "overlay" }, { 30, "soft-light" }, { 31, "hard-light" }, { 33, "color-dodge" },
++    { 34, "color-burn" }, { 36, "exclusion" }
++  };
++  for (const auto &mode : modes)
++    if (mode.mode == m_lens.mergeMode)
++      propList.insert("libcdr:blend-mode", mode.name);
++
++  // the opacity where the transparency's fill has the lightness g (0 dark, 1 light): white is
++  // the start transparency and black the end one (fully transparent as a rule)
++  const double start = m_lens.start, end = m_lens.end;
++  const auto opacityAt = [start, end](double g)
++  {
++    double o = 1.0 - (end + (start - end) * g);
++    return o < 0.0 ? 0.0 : (o > 1.0 ? 1.0 : o);
++  };
++  const auto lightness = [this](const CDRColor &color)
++  {
++    const unsigned rgb = m_ps._getRGBColor(color);
++    return (0.299 * ((rgb >> 16) & 0xff) + 0.587 * ((rgb >> 8) & 0xff) + 0.114 * (rgb & 0xff)) / 255.0;
++  };
++  const auto grey = [](double opacity)
++  {
++    const unsigned v = (unsigned)(opacity * 255.0 + 0.5) & 0xff;
++    return CDRColor(5, v | (v << 8) | (v << 16));
++  };
++
++  const auto iter = m_ps.m_fillStyles.find(m_lens.fillId);
++  CDRFillStyle mask;
++  if (iter != m_ps.m_fillStyles.end())
++    mask = iter->second;
++  bool hasMask = false;
++  unsigned tmpBmp = 0;
++  // A plain colour seen through a transparency is that colour with the transparency's fill as
++  // its opacity: a fill of its own (a fountain fill with opacities, a bitmap with an alpha),
++  // which needs no mask. Masks are for the other fills: printing to PDF loses them.
++  const bool plain = m_currentFillStyle.fillType == 1 && m_lens.applyTo != 1;
++  const unsigned plainRGB = plain ? m_ps._getRGBColor(m_currentFillStyle.color1) : 0;
++  if (mask.fillType == 2 && mask.gradient.m_stops.size() > 1)
++  {
++    for (auto &stop : mask.gradient.m_stops)
++      stop.m_color = grey(opacityAt(lightness(stop.m_color)));
++    hasMask = true;
++  }
++  else if (mask.fillType == 9 || mask.fillType == 11)
++  {
++    const auto bmp = m_ps.m_bmps.find(mask.imageFill.id);
++    if (bmp != m_ps.m_bmps.end() && bmp->second.size() > 54 && !mask.imageFill.isRelative)
++    {
++      // (libcdr's bitmaps: a 54 byte header and 32 bit pixels)
++      const unsigned char *src = bmp->second.getDataBuffer();
++      const unsigned long size = bmp->second.size();
++      std::vector<unsigned char> dst(src, src + size);
++      unsigned char table[256];
++      for (unsigned i = 0; i < 256; ++i)
++        table[i] = (unsigned char)(opacityAt(i / 255.0) * 255.0 + 0.5);
++      for (unsigned long i = 54; i + 3 < size; i += 4)
++      {
++        const unsigned g = (unsigned)(0.114 * dst[i] + 0.587 * dst[i+1] + 0.299 * dst[i+2] + 0.5);
++        const unsigned char opacity = table[g > 255 ? 255 : g];
++        if (plain)
++        {
++          dst[i] = (unsigned char)(plainRGB & 0xff);
++          dst[i+1] = (unsigned char)((plainRGB >> 8) & 0xff);
++          dst[i+2] = (unsigned char)((plainRGB >> 16) & 0xff);
++          dst[i+3] = opacity;
++        }
++        else
++        {
++          dst[i] = dst[i+1] = dst[i+2] = opacity;
++          dst[i+3] = 0xff;
++        }
++      }
++      tmpBmp = 0xfffffff0;
++      m_ps.m_bmps[tmpBmp] = librevenge::RVNGBinaryData(dst.data(), size);
++      mask.imageFill.id = tmpBmp;
++      hasMask = true;
++    }
++  }
++  if (hasMask)
++  {
++    std::swap(m_currentFillStyle, mask);
++    std::swap(m_fillTransforms, m_lensTransforms);
++    const double fillOpacity = m_fillOpacity;
++    m_fillOpacity = 1.0;
++    librevenge::RVNGPropertyList maskProps;
++    _fillProperties(maskProps);
++    maskProps.insert("draw:stroke", "none");
++    m_fillOpacity = fillOpacity;
++    std::swap(m_fillTransforms, m_lensTransforms);
++    std::swap(m_currentFillStyle, mask);
++    if (tmpBmp)
++      m_ps.m_bmps.erase(tmpBmp);
++    if (plain)
++    {
++      // the mask's fill becomes the object's: its greys are the opacities of the colour
++      const librevenge::RVNGString colour = m_ps.getRGBColorString(m_currentFillStyle.color1);
++      const auto opacityOf = [](const librevenge::RVNGProperty *grey)
++      {
++        const std::string text(grey ? grey->getStr().cstr() : "");
++        if (text.size() != 7 || text[0] != '#')
++          return 1.0;
++        return (double)strtol(text.substr(3, 2).c_str(), nullptr, 16) / 255.0;
++      };
++      for (const char *name : { "libcdr:gradient-stops", "svg:linearGradient" })
++      {
++        const librevenge::RVNGPropertyListVector *stops = maskProps.child(name);
++        if (!stops)
++          continue;
++        librevenge::RVNGPropertyListVector coloured;
++        for (unsigned long i = 0; i < stops->count(); ++i)
++        {
++          librevenge::RVNGPropertyList stop((*stops)[i]);
++          stop.insert("svg:stop-opacity", opacityOf(stop["svg:stop-color"]), librevenge::RVNG_PERCENT);
++          stop.insert("svg:stop-color", colour);
++          coloured.append(stop);
++        }
++        maskProps.insert(name, coloured);
++      }
++      if (maskProps["draw:start-color"] && maskProps["draw:end-color"])
++      {
++        maskProps.insert("librevenge:start-opacity", opacityOf(maskProps["draw:start-color"]), librevenge::RVNG_PERCENT);
++        maskProps.insert("librevenge:end-opacity", opacityOf(maskProps["draw:end-color"]), librevenge::RVNG_PERCENT);
++        maskProps.insert("draw:start-color", colour);
++        maskProps.insert("draw:end-color", colour);
++      }
++      maskProps.remove("draw:stroke");
++      librevenge::RVNGPropertyList::Iter i(maskProps);
++      for (i.rewind(); i.next();)
++      {
++        if (i.child())
++          propList.insert(i.key(), *i.child());
++        else
++          propList.insert(i.key(), i()->clone());
++      }
++      return;
++    }
++    librevenge::RVNGPropertyListVector maskVector;
++    maskVector.append(maskProps);
++    propList.insert("libcdr:mask", maskVector);
++    return;
++  }
++  // uniform (or a fill not understood: as at its light end)
++  const double opacity = opacityAt(1.0);
++  if (opacity >= 1.0)
++    return;
++  if (m_lens.applyTo == 0)
++    propList.insert("draw:opacity", opacity * (m_fillOpacity < 1.0 ? m_fillOpacity : 1.0), librevenge::RVNG_PERCENT);
++  else if (m_lens.applyTo == 1)
++    propList.insert("svg:stroke-opacity", opacity, librevenge::RVNG_PERCENT);
++  else
++    propList.insert("libcdr:opacity", opacity, librevenge::RVNG_PERCENT);
++}
++
+ void libcdr::CDRContentCollector::collectBBox(double x0, double y0, double x1, double y1)
+ {
+   CDRBox bBox(x0, y0, x1, y1);
++  if (m_pageBBoxPending && !m_currentVectLevel && !m_currentClipLevel)
++  {
++    m_pageBBox = bBox;
++    m_hasPageBBox = true;
++    m_pageBBoxPending = false;
++  }
+   if (m_currentVectLevel && CDR_ALMOST_ZERO(m_page.width) && CDR_ALMOST_ZERO(m_page.height))
+   {
+     m_page.width = bBox.getWidth();
+@@ -1640,6 +2115,14 @@
+ 
+ void libcdr::CDRContentCollector::collectSpnd(unsigned spnd)
+ {
++  if (m_currentClipLevel)
++  {
++    // the number of a contents group: its own spnd, not those of the groups inside it
++    if (!m_clipSpnd && m_groupLevels.size() == 1)
++      m_clipSpnd = spnd;
++    m_spnd = spnd;   // (an object's: its text is found by it)
++    return;
++  }
+   if (m_currentVectLevel && !m_spnd)
+     m_spnd = spnd;
+   else if (!m_currentVectLevel)
+--- a/src/lib/CDROutputElementList.h
++++ b/src/lib/CDROutputElementList.h
+@@ -39,6 +39,7 @@
+   void addEndTextObject();
+   void addStartGroup(const librevenge::RVNGPropertyList &propList);
+   void addEndGroup();
++  void append(const CDROutputElementList &other);
+   bool empty() const
+   {
+     return m_elements.empty();
+--- a/src/lib/CDROutputElementList.cpp
++++ b/src/lib/CDROutputElementList.cpp
+@@ -423,6 +423,11 @@
+   m_elements.push_back(std::make_shared<CDREndLayerOutputElement>());
+ }
+ 
++void libcdr::CDROutputElementList::append(const CDROutputElementList &other)
++{
++  m_elements.insert(m_elements.end(), other.m_elements.begin(), other.m_elements.end());
++}
++
+ } // namespace libcdr
+ 
+ /* vim:set shiftwidth=2 softtabstop=2 expandtab: */
+--- a/src/lib/CDRParser.cpp
++++ b/src/lib/CDRParser.cpp
+@@ -754,7 +754,8 @@
+       }
+       else if (listType == CDR_FOURCC_grp || listType == CDR_FOURCC_lnkg)
+         m_collector->collectGroup(level);
+-      else if ((listType & 0xffffff) == CDR_FOURCC_CDR || (listType & 0xffffff) == CDR_FOURCC_cdr)
++      else if ((listType & 0xffffff) == CDR_FOURCC_CDR || (listType & 0xffffff) == CDR_FOURCC_cdr ||
++               (listType & 0xffffff) == 0x544443 || (listType & 0xffffff) == 0x746463)   // (CDT, cdt: templates)
+       {
+         m_version = getCDRVersion((unsigned char)((listType & 0xff000000) >> 24));
+         if (m_version < 600)
+@@ -762,7 +763,9 @@
+         else
+           m_precision = libcdr::PRECISION_32BIT;
+       }
+-      else if (listType == CDR_FOURCC_vect || listType == CDR_FOURCC_clpt)
++      else if (listType == CDR_FOURCC_clpt)
++        m_collector->collectClip(level);   // the contents of the PowerClip containers
++      else if (listType == CDR_FOURCC_vect)
+         m_collector->collectVect(level);
+ 
+       bool compressed = (listType == CDR_FOURCC_cmpr ? true : false);
+@@ -793,7 +796,19 @@
+       }
+     }
+     else
+-      readRecord(fourCC, length, input);
++    {
++      // A record that cannot be read is left out and the rest of the drawing is still read:
++      // newer CorelDRAW versions reuse record names for other data (ppdt in a LIST npps holds
++      // object properties, not spline points), and one of them made the whole file fail.
++      try
++      {
++        readRecord(fourCC, length, input);
++      }
++      catch (...)
++      {
++        CDR_DEBUG_MSG(("Record %s left out\n", toFourCC(fourCC)));
++      }
++    }
+ 
+     input->seek(position + length, librevenge::RVNG_SEEK_SET);
+     return true;
+@@ -850,6 +865,9 @@
+   case CDR_FOURCC_ftil:
+     readFtil(input, length);
+     break;
++  case CDR_FOURCC_ttil:
++    readTtil(input, length);
++    break;
+   case CDR_FOURCC_iccd:
+     readIccd(input, length);
+     break;
+@@ -1553,7 +1571,15 @@
+     throw GenericException();
+   unsigned fillId = readU32(input);
+   if (m_version >= 1300)
+-    input->seek(8, librevenge::RVNG_SEEK_CUR);
++  {
++    // (0x514 and its length; CorelDRAW 2019 on: a block 0x960 with an identifier before it)
++    if (readU32(input) == 0x960)
++    {
++      unsigned blockLength = readU32(input);
++      input->seek(blockLength + 4, librevenge::RVNG_SEEK_CUR);
++    }
++    input->seek(4, librevenge::RVNG_SEEK_CUR);
++  }
+   unsigned short fillType = readU16(input);
+   libcdr::CDRColor color1;
+   libcdr::CDRColor color2;
+@@ -1899,8 +1925,6 @@
+   if (numOfArgs > (length - startOfArgs) / 4) // avoid extra big allocation in case of a broken file
+     numOfArgs = (length - startOfArgs) / 4;
+   unsigned chunkType = readUnsigned(input);
+-  if (chunkType == 0x26)
+-    m_collector->collectSpline();
+   std::vector<unsigned> argOffsets(numOfArgs, 0);
+   std::vector<unsigned> argTypes(numOfArgs, 0);
+   size_t i = 0;
+@@ -1910,6 +1934,27 @@
+   input->seek(startPosition+startOfArgTypes, librevenge::RVNG_SEEK_SET);
+   while (i>0)
+     argTypes[--i] = readUnsigned(input);
++  // Type 0x26: a B-spline (its points come in ppdt) or, in later versions, a shape of another
++  // kind that brings its outline as a curve's coordinates: a table's cell is a group with one.
++  bool shapePath = false;
++  if (chunkType == 0x26 && m_precision == PRECISION_32BIT)
++  {
++    for (i = 0; i < argTypes.size(); i++)
++    {
++      if (argTypes[i] != 0x1e || argOffsets[i] + 4 > length)
++        continue;
++      input->seek(startPosition+argOffsets[i], librevenge::RVNG_SEEK_SET);
++      const unsigned pointNum = readU16(input);
++      const unsigned end = i + 1 < argOffsets.size() ? argOffsets[i+1] : startOfArgs;
++      if (pointNum > 1 && readU16(input) == 0 && end == argOffsets[i] + 4 + 9 * pointNum)
++        shapePath = true;
++      break;
++    }
++  }
++  if (chunkType == 0x26 && !shapePath)
++    m_collector->collectSpline();
++  if (chunkType == 0x27)   // a live effect's group (see CDRContentCollector::_previewShape)
++    m_collector->collectLiveEffect();
+   unsigned textStyleId = 0;   // (CorelDRAW 4 text: its style, for the text read with its coordinates)
+   for (i=0; i < argTypes.size(); i++)
+     if (argTypes[i] == 0xc8)
+@@ -1952,6 +1997,8 @@
+         readLineAndCurve(input);
+       else if (chunkType == 0x25) // Path
+         readPath(input);
++      else if (chunkType == 0x26 && shapePath)
++        readLineAndCurve(input);
+       else if ((m_version >= 400 && chunkType == 0x04) || (m_version < 400 && chunkType == 0x03)) // Artistic text
+         readArtisticText(input);
+       else if ((m_version >= 400 && chunkType == 0x05) || (m_version < 400 && chunkType == 0x04)) // Bitmap
+@@ -2000,6 +2047,8 @@
+     }
+     else if (argTypes[i] == 0x4aba)
+       readPageSize(input);
++    else if (argTypes[i] == 0x1f45)   // a PowerClip container: the number (spnd) of its contents' group
++      m_collector->collectClipId(readU32(input));
+   }
+   input->seek(startPosition+chunkLength, librevenge::RVNG_SEEK_SET);
+ }
+@@ -2176,6 +2225,27 @@
+ 
+ void libcdr::CDRParser::readOpacity(librevenge::RVNGInputStream *input, unsigned /* length */)
+ {
++  if (m_version >= 1300)
++  {
++    // X6 on: 0x514, the length (117) and then, from the start: 69 the transparency at the light
++    // end of the fill and 77 at its dark end (doubles, per cent), 85 the merge mode, 89 what it
++    // applies to (0 fill, 1 outline, 2 both), 113 the fill: solid (uniform), fountain or bitmap
++    const long start = input->tell();
++    if (readU32(input) == 0x514 && readU32(input) == 117)
++    {
++      input->seek(start + 69, librevenge::RVNG_SEEK_SET);
++      const double from = readDouble(input) / 100.0;
++      const double to = readDouble(input) / 100.0;
++      const unsigned mergeMode = readU32(input);
++      const unsigned applyTo = readU32(input);
++      input->seek(start + 113, librevenge::RVNG_SEEK_SET);
++      const unsigned fillId = readU32(input);
++      if (from >= 0.0 && from <= 1.0 && to >= 0.0 && to <= 1.0)
++        m_collector->collectLens(from, to, mergeMode, applyTo, fillId);
++      return;
++    }
++    input->seek(start, librevenge::RVNG_SEEK_SET);
++  }
+   if (m_version < 1300)
+     input->seek(10, librevenge::RVNG_SEEK_CUR);
+   else
+@@ -2245,6 +2315,22 @@
+   m_collector->collectPpdt(points, knotVector);
+ }
+ 
++void libcdr::CDRParser::readTtil(librevenge::RVNGInputStream *input, unsigned length)
++{
++  // (the transparency's fill: placed as ftil places the object's)
++  if (!_redirectX6Chunk(&input, length))
++    throw GenericException();
++  double v0 = readDouble(input);
++  double v1 = readDouble(input);
++  double x0 = readDouble(input) / 254000.0;
++  double v3 = readDouble(input);
++  double v4 = readDouble(input);
++  double y0 = readDouble(input) / 254000.0;
++  CDRTransforms lensTrafos;
++  lensTrafos.append(v0, v1, x0, v3, v4, y0);
++  m_collector->collectLensTransform(lensTrafos);
++}
++
+ void libcdr::CDRParser::readFtil(librevenge::RVNGInputStream *input, unsigned length)
+ {
+   if (!_redirectX6Chunk(&input, length))
+--- a/src/lib/CDRDocument.cpp
++++ b/src/lib/CDRDocument.cpp
+@@ -36,8 +36,10 @@
+   auto signature_d = (char)readU8(input);
+   if (signature_d != 'D' && signature_d != 'd')
+     return 0;
++  // (CDT: a template of CorelDRAW X6 or later, a document in all but this name; its fourth
++  // letter is not the version's, which the vrsn record gives)
+   auto signature_r = (char)readU8(input);
+-  if (signature_r != 'R' && signature_r != 'r')
++  if (signature_r != 'R' && signature_r != 'r' && signature_r != 'T' && signature_r != 't')
+     return 0;
+   unsigned char c = readU8(input);
+   if (c == 0x20)
+@@ -198,6 +200,33 @@
+       if (rgbProfile)
+         ps.setColorTransform(rgbProfile.get());
+     }
++    if (tmpInput->isStructured())
++    {
++      // the previews (see CDRContentCollector::_previewShape): one of each page's sheet and the
++      // thumbnail, of the whole drawing of the first page
++      const auto readPreview = [&](const char *name, unsigned page)
++      {
++        tmpInput->seek(0, librevenge::RVNG_SEEK_SET);
++        std::unique_ptr<librevenge::RVNGInputStream> strm(tmpInput->getSubStreamByName(name));
++        if (!strm)
++          return false;
++        const unsigned long size = getLength(strm.get());
++        strm->seek(0, librevenge::RVNG_SEEK_SET);
++        unsigned long numRead = 0;
++        const unsigned char *data = size > 8 && size < 16 * 1024 * 1024 ? strm->read(size, numRead) : nullptr;
++        if (!data || numRead != size || memcmp(data, "\x89PNG", 4))
++          return false;
++        ps.m_previews[page] = librevenge::RVNGBinaryData(data, size);
++        return true;
++      };
++      for (unsigned page = 1; page <= 256; ++page)
++      {
++        const std::string name = "previews/page" + std::to_string(page) + ".png";
++        if (!readPreview(name.c_str(), page))
++          break;
++      }
++      readPreview("previews/thumbnail.png", 0);
++    }
+     CDRStylesCollector stylesCollector(ps);
+     CDRParser stylesParser(dataStreams, &stylesCollector);
+     input->seek(0, librevenge::RVNG_SEEK_SET);
+--- a/src/lib/CDRParser.h
++++ b/src/lib/CDRParser.h
+@@ -76,6 +76,7 @@
+   void readBmpf(librevenge::RVNGInputStream *input, unsigned length);
+   void readPpdt(librevenge::RVNGInputStream *input, unsigned length);
+   void readFtil(librevenge::RVNGInputStream *input, unsigned length);
++  void readTtil(librevenge::RVNGInputStream *input, unsigned length);
+   void readDisp(librevenge::RVNGInputStream *input, unsigned length);
+   void readVersion(librevenge::RVNGInputStream *input, unsigned length);
+   void readIccd(librevenge::RVNGInputStream *input, unsigned length);
+--- a/src/lib/CommonParser.cpp
++++ b/src/lib/CommonParser.cpp
+@@ -145,7 +145,9 @@
+   input->seek(4, librevenge::RVNG_SEEK_CUR);
+   unsigned bmpsize = readU32(input, bigEndian);
+   input->seek(32, librevenge::RVNG_SEEK_CUR);
+-  if (bpp < 24 && colorModel != 5 && colorModel != 6)
++  // (0x63: the 8-bit image of a transparency or of a drop shadow, light where the shape shows:
++  // plain levels without a palette)
++  if (bpp < 24 && colorModel != 5 && colorModel != 6 && colorModel != 0x63)
+   {
+     palette.clear();
+     input->seek(2, librevenge::RVNG_SEEK_CUR);
+--- a/src/lib/CDRStylesCollector.cpp
++++ b/src/lib/CDRStylesCollector.cpp
+@@ -146,6 +146,15 @@
+         put(color(c));
+       }
+     }
++    else if (colorModel == 0x63 && bpp == 8)
++    {
++      while (i <lineWidth && i < width)
++      {
++        unsigned c = bitmap[j*lineWidth+i];
++        i++;
++        put(c | (c << 8) | (c << 16));
++      }
++    }
+     else if (!palette.empty())
+     {
+       while (i < lineWidth && i < width)

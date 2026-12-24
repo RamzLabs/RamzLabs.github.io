@@ -1,0 +1,169 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Código fuente de libcdr y librevenge · Visor CDR</title>
+<meta name="description" content="Código fuente de libcdr y librevenge con los cambios hechos para la app Visor CDR. Source code of libcdr and librevenge with the changes made for the CDR Viewer app.">
+<link rel="icon" href="../icon.png">
+<link rel="alternate" hreflang="en" href="#en">
+<style>
+  :root {
+    --bg: #f7fbf8; --fg: #17201a; --muted: #5b6b60; --card: #ffffff;
+    --accent: #15803d; --line: #dde8e0;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #0f1511; --fg: #e3ebe5; --muted: #9db0a3; --card: #172119; --accent: #86efac; --line: #263329; }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--fg);
+    font: 16px/1.65 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  main { max-width: 760px; margin: 0 auto; padding: 32px 16px 64px; }
+  header { display: flex; gap: 16px; align-items: center; margin-bottom: 8px; }
+  header img { width: 64px; height: 64px; border-radius: 16px; flex: none; }
+  h1 { font-size: 1.6rem; line-height: 1.25; margin: 0; }
+  .fecha { color: var(--muted); margin: 0 0 24px; }
+  h2 { font-size: 1.15rem; margin: 32px 0 8px; color: var(--accent); }
+  p, li { margin: 0 0 10px; }
+  ul { padding-left: 22px; }
+  .resumen {
+    background: var(--card); border: 1px solid var(--line); border-radius: 12px;
+    padding: 16px 20px; margin: 16px 0 8px;
+  }
+  .resumen ul { margin: 0; }
+  a { color: var(--accent); }
+  code { font: .9em ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; overflow-wrap: anywhere; }
+  pre {
+    background: var(--card); border: 1px solid var(--line); border-radius: 12px;
+    padding: 12px 16px; margin: 0 0 10px; overflow-x: auto; line-height: 1.5;
+  }
+  pre code { overflow-wrap: normal; }
+  .suma { color: var(--muted); font-size: .9rem; }
+  footer { margin-top: 40px; padding-top: 16px; border-top: 1px solid var(--line); color: var(--muted); font-size: .9rem; }
+  .idiomas { margin: 4px 0 0; color: var(--muted); font-size: .95rem; }
+  .sep { border: 0; border-top: 1px solid var(--line); margin: 56px 0 32px; }
+</style>
+</head>
+<body>
+<main>
+  <section id="es">
+  <header>
+    <img src="../icon.png" alt="">
+    <div>
+      <h1>Código fuente de libcdr y librevenge<br><small style="font-weight:500;font-size:1rem">Visor CDR</small></h1>
+      <p class="idiomas">Español · <a href="#en" hreflang="en">English</a></p>
+    </div>
+  </header>
+  <p class="fecha">Última actualización: 23 de diciembre de 2026</p>
+
+  <p>La aplicación para Android <strong>Visor CDR</strong> (en inglés, <em>CDR Viewer</em>; la “App”) lee los archivos de CorelDRAW con dos bibliotecas de código abierto del Document Liberation Project, <strong>libcdr</strong> y <strong>librevenge</strong>, que se usan bajo la <a href="https://www.mozilla.org/MPL/2.0/" rel="noopener">Mozilla Public License 2.0</a> (MPL 2.0). La App las usa con algunos cambios, y esa licencia pide publicar el código fuente de los archivos cambiados. Aquí están.</p>
+
+  <div class="resumen">
+    <strong>En resumen</strong>
+    <ul>
+      <li>El código original de cada biblioteca se baja del servidor de LibreOffice (enlaces abajo).</li>
+      <li>Los cambios hechos para la App son los tres parches de esta página. Original más parches es exactamente el código con el que se compila la App.</li>
+      <li>Los archivos cambiados siguen bajo la misma licencia que indican sus encabezados.</li>
+    </ul>
+  </div>
+
+  <h2>1. Bibliotecas y dónde bajarlas</h2>
+  <ul>
+    <li><strong>libcdr 0.1.11</strong>, lector de archivos de CorelDRAW. Licencia MPL 2.0.<br>
+      <a href="https://dev-www.libreoffice.org/src/libcdr/libcdr-0.1.11.tar.xz" rel="noopener">dev-www.libreoffice.org/src/libcdr/libcdr-0.1.11.tar.xz</a><br>
+      <span class="suma">sha256: <code>63943c9777deab7c67cb82d117e7d68f712239469bedf053e1baea96fd484b2d</code></span></li>
+    <li><strong>librevenge 0.0.7</strong>, base común de los lectores del proyecto y generador de SVG. Tiene licencia doble (MPL 2.0 o LGPL 2.1 o posterior); la App la usa bajo la MPL 2.0.<br>
+      <a href="https://dev-www.libreoffice.org/src/librevenge-0.0.7.tar.bz2" rel="noopener">dev-www.libreoffice.org/src/librevenge-0.0.7.tar.bz2</a><br>
+      <span class="suma">sha256: <code>53b8a75d40f3161d912406d5f43db3ee0324f8563b1bc37d108c7700e46faaee</code></span></li>
+  </ul>
+  <p>El motor también usa, <strong>sin ningún cambio</strong>, Little CMS 2.20 (licencia MIT) y los encabezados de Boost 1.93.0 (Boost Software License 1.0), bajados del mismo servidor: <a href="https://dev-www.libreoffice.org/src/lcms2-2.20.tar.gz" rel="noopener">lcms2-2.20.tar.gz</a> y <a href="https://dev-www.libreoffice.org/src/boost_1_93_0.tar.xz" rel="noopener">boost_1_93_0.tar.xz</a>.</p>
+
+  <h2>2. Parches</h2>
+  <p>Cada parche está en formato de <code>diff</code> unificado y se aplica sobre el código original de su biblioteca.</p>
+  <ul>
+    <li><a href="libcdr-01-powerclip-plantillas.patch"><code>libcdr-01-powerclip-plantillas.patch</code></a> (libcdr, 11 archivos de <code>src/lib</code>): dibuja el contenido de los PowerClip (objetos recortados dentro de un marco), abre las plantillas de CorelDRAW X6 en adelante y salta los registros que no se pueden leer en vez de rechazar el archivo; además agrega transparencias con sus modos de fusión y sombras, rellenos degradados radiales y de varios colores, los rellenos de CorelDRAW 2019 en adelante, las tablas de 2017 en adelante y el uso de la vista previa del archivo para los efectos que CorelDRAW no guarda.</li>
+    <li><a href="librevenge-01-size_t-32-bits.patch"><code>librevenge-01-size_t-32-bits.patch</code></a> (librevenge, <code>src/lib/RVNGZipStream.cpp</code>): arreglo de una línea para que compile en teléfonos de 32 bits (armeabi-v7a).</li>
+    <li><a href="librevenge-02-svg-recortes-texto-png.patch"><code>librevenge-02-svg-recortes-texto-png.patch</code></a> (librevenge, <code>src/lib/RVNGSVGDrawingGenerator.cpp</code>): el generador de SVG aprende a recortar (PowerClip e imágenes), a ampliar la hoja cuando el diseño se sale de la página, a acomodar el texto (renglones, alineación e interlineado) y a guardar las fotos como PNG con transparencia en vez de BMP; también escribe las máscaras, la opacidad y los modos de fusión de las transparencias, los degradados y los rellenos de mapa de bits.</li>
+  </ul>
+
+  <h2>3. Cómo aplicarlos</h2>
+  <p>Con los dos paquetes y los tres parches en la misma carpeta:</p>
+<pre><code>tar -xf libcdr-0.1.11.tar.xz
+tar -xf librevenge-0.0.7.tar.bz2
+patch -p1 -d libcdr-0.1.11 &lt; libcdr-01-powerclip-plantillas.patch
+patch -p1 -d librevenge-0.0.7 &lt; librevenge-01-size_t-32-bits.patch
+patch -p1 -d librevenge-0.0.7 &lt; librevenge-02-svg-recortes-texto-png.patch</code></pre>
+  <p>El resultado es el código fuente de libcdr y librevenge tal como va dentro de la App.</p>
+
+  <h2>4. Licencia</h2>
+  <p>libcdr y librevenge pertenecen a sus autores. Los archivos cambiados siguen bajo la misma licencia que los originales, la que indica el encabezado de cada archivo, y puedes usarlos, modificarlos y redistribuirlos en esos términos. El texto completo de la MPL 2.0 está en <a href="https://www.mozilla.org/MPL/2.0/" rel="noopener">mozilla.org/MPL/2.0</a> y también dentro de la App, en <em>Inicio → menú (⋮) → Acerca de → Ver licencias</em>.</p>
+  <p>El resto de la App es código propio del Desarrollador, Oscar Ramírez (RamzLabs): no forma parte de estas bibliotecas y no se publica aquí.</p>
+
+  <h2>5. Contacto</h2>
+  <p>Si tienes problemas para bajar estos archivos o preguntas sobre ellos, escribe a <a href="mailto:oscarivanramirezruiz96@gmail.com">oscarivanramirezruiz96@gmail.com</a>.</p>
+  </section>
+
+  <hr class="sep">
+
+  <section id="en" lang="en">
+  <header>
+    <img src="../icon.png" alt="">
+    <div>
+      <h1>Source code of libcdr and librevenge<br><small style="font-weight:500;font-size:1rem">CDR Viewer (Visor CDR)</small></h1>
+      <p class="idiomas"><a href="#es" hreflang="es">Español</a> · English</p>
+    </div>
+  </header>
+  <p class="fecha">Last updated: December 23, 2026</p>
+
+  <p>The Android app <strong>CDR Viewer</strong> (in Spanish, <em>Visor CDR</em>; the “App”) reads CorelDRAW files with two open-source libraries from the Document Liberation Project, <strong>libcdr</strong> and <strong>librevenge</strong>, used under the <a href="https://www.mozilla.org/MPL/2.0/" rel="noopener">Mozilla Public License 2.0</a> (MPL 2.0). The App uses them with some changes, and that license requires publishing the source code of the changed files. Here they are.</p>
+
+  <div class="resumen">
+    <strong>In short</strong>
+    <ul>
+      <li>The original code of each library is downloaded from the LibreOffice server (links below).</li>
+      <li>The changes made for the App are the three patches on this page. Original plus patches is exactly the code the App is built with.</li>
+      <li>The changed files remain under the same license stated in their headers.</li>
+    </ul>
+  </div>
+
+  <h2>1. Libraries and where to download them</h2>
+  <ul>
+    <li><strong>libcdr 0.1.11</strong>, a reader for CorelDRAW files. MPL 2.0 license.<br>
+      <a href="https://dev-www.libreoffice.org/src/libcdr/libcdr-0.1.11.tar.xz" rel="noopener">dev-www.libreoffice.org/src/libcdr/libcdr-0.1.11.tar.xz</a><br>
+      <span class="suma">sha256: <code>63943c9777deab7c67cb82d117e7d68f712239469bedf053e1baea96fd484b2d</code></span></li>
+    <li><strong>librevenge 0.0.7</strong>, the common base of the project's readers and the SVG generator. It is dual-licensed (MPL 2.0 or LGPL 2.1 or later); the App uses it under the MPL 2.0.<br>
+      <a href="https://dev-www.libreoffice.org/src/librevenge-0.0.7.tar.bz2" rel="noopener">dev-www.libreoffice.org/src/librevenge-0.0.7.tar.bz2</a><br>
+      <span class="suma">sha256: <code>53b8a75d40f3161d912406d5f43db3ee0324f8563b1bc37d108c7700e46faaee</code></span></li>
+  </ul>
+  <p>The engine also uses, <strong>with no changes</strong>, Little CMS 2.20 (MIT license) and the Boost 1.93.0 headers (Boost Software License 1.0), downloaded from the same server: <a href="https://dev-www.libreoffice.org/src/lcms2-2.20.tar.gz" rel="noopener">lcms2-2.20.tar.gz</a> and <a href="https://dev-www.libreoffice.org/src/boost_1_93_0.tar.xz" rel="noopener">boost_1_93_0.tar.xz</a>.</p>
+
+  <h2>2. Patches</h2>
+  <p>Each patch is in unified <code>diff</code> format and applies to the original code of its library.</p>
+  <ul>
+    <li><a href="libcdr-01-powerclip-plantillas.patch"><code>libcdr-01-powerclip-plantillas.patch</code></a> (libcdr, 11 files in <code>src/lib</code>): draws the contents of PowerClips (objects clipped inside a frame), opens templates from CorelDRAW X6 onward and skips records that cannot be read instead of rejecting the file; it also adds transparencies with their blend modes and shadows, radial and multi-color gradient fills, the fills of CorelDRAW 2019 and later, the tables of 2017 and later, and the use of the file's preview for effects CorelDRAW does not store.</li>
+    <li><a href="librevenge-01-size_t-32-bits.patch"><code>librevenge-01-size_t-32-bits.patch</code></a> (librevenge, <code>src/lib/RVNGZipStream.cpp</code>): a one-line fix so it builds for 32-bit phones (armeabi-v7a).</li>
+    <li><a href="librevenge-02-svg-recortes-texto-png.patch"><code>librevenge-02-svg-recortes-texto-png.patch</code></a> (librevenge, <code>src/lib/RVNGSVGDrawingGenerator.cpp</code>): the SVG generator learns to clip (PowerClips and images), to enlarge the sheet when the design goes beyond the page, to lay out text (lines, alignment and line spacing) and to store photos as PNG with transparency instead of BMP; it also writes the masks, opacity and blend modes of transparencies, gradients and bitmap fills.</li>
+  </ul>
+
+  <h2>3. How to apply them</h2>
+  <p>With the two packages and the three patches in the same folder:</p>
+<pre><code>tar -xf libcdr-0.1.11.tar.xz
+tar -xf librevenge-0.0.7.tar.bz2
+patch -p1 -d libcdr-0.1.11 &lt; libcdr-01-powerclip-plantillas.patch
+patch -p1 -d librevenge-0.0.7 &lt; librevenge-01-size_t-32-bits.patch
+patch -p1 -d librevenge-0.0.7 &lt; librevenge-02-svg-recortes-texto-png.patch</code></pre>
+  <p>The result is the source code of libcdr and librevenge as it is included in the App.</p>
+
+  <h2>4. License</h2>
+  <p>libcdr and librevenge belong to their authors. The changed files remain under the same license as the originals, the one stated in each file's header, and you may use, modify and redistribute them under those terms. The full text of the MPL 2.0 is at <a href="https://www.mozilla.org/MPL/2.0/" rel="noopener">mozilla.org/MPL/2.0</a> and also inside the App, under <em>Home → menu (⋮) → About → View licenses</em>.</p>
+  <p>The rest of the App is the Developer's own code, by Oscar Ramírez (RamzLabs): it is not part of these libraries and is not published here.</p>
+
+  <h2>5. Contact</h2>
+  <p>If you have trouble downloading these files or questions about them, write to <a href="mailto:oscarivanramirezruiz96@gmail.com">oscarivanramirezruiz96@gmail.com</a>.</p>
+  </section>
+  <footer><a href="../">Política de privacidad / Privacy Policy</a> · <a href="../terminos/">Términos de servicio / Terms of Service</a> · <a href="../../">Otras apps de RamzLabs / Other RamzLabs apps</a> · © 2026 Oscar Ramírez</footer>
+</main>
+</body>
+</html>

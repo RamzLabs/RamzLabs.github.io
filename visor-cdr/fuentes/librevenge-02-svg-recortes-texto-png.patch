@@ -1,0 +1,1270 @@
+--- a/src/lib/RVNGSVGDrawingGenerator.cpp
++++ b/src/lib/RVNGSVGDrawingGenerator.cpp
+@@ -31,6 +31,8 @@
+ #include <string>
+ #include <vector>
+ 
++#include <zlib.h>
++
+ #include "librevenge_internal.h"
+ 
+ namespace librevenge
+@@ -186,6 +188,8 @@
+ 
+ using namespace DrawingSVG;
+ 
++static bool writePathData(std::ostream &sink, const RVNGPropertyListVector *path);
++
+ struct RVNGSVGDrawingGeneratorPrivate
+ {
+ 	RVNGSVGDrawingGeneratorPrivate(RVNGStringVector &vec, const RVNGString &nmSpace);
+@@ -205,6 +209,45 @@
+ 	RVNGPropertyListVector m_gradient;
+ 	RVNGPropertyList m_style;
+ 	int m_gradientIndex, m_shadowIndex;
++	//! index of the clip paths (libcdr:clip-path)
++	int m_clipIndex;
++	//! the style of the next shapes: applied when the first one is drawn (its mask needs its path)
++	RVNGPropertyList m_pendingStyle;
++	bool m_hasPendingStyle;
++	void applyStyle();
++	//! the bounding box (points) of the path about to be drawn, for libcdr's fountain fills
++	bool m_hasBBox;
++	double m_bbox[4];
++	void pathBBox(const RVNGPropertyListVector *path);
++	//! writes a fountain fill described by libcdr's own properties; false if it is not one
++	bool writeCdrGradient();
++	//! index of the masks (libcdr:mask) and the one of the current style (-1: none)
++	int m_maskIndex, m_currentMask;
++	//! a whole object's opacity and blend mode (libcdr:opacity, libcdr:blend-mode) as CSS
++	static std::string objectCss(const RVNGPropertyList &propList);
++	//! a text object being read (libcdr's texts are laid out when complete, see writeText)
++	struct TextSpan
++	{
++		TextSpan() : m_props(), m_text() {}
++		RVNGPropertyList m_props;
++		std::string m_text;   // (XML escaped)
++	};
++	struct TextParagraph
++	{
++		TextParagraph() : m_props(), m_spans() {}
++		RVNGPropertyList m_props;
++		std::vector<TextSpan> m_spans;
++	};
++	bool m_inText;
++	RVNGPropertyList m_textProps;
++	std::vector<TextParagraph> m_paragraphs;
++	void writeText();
++	void writeArtisticText(double x, double y, double angle);
++	void writeFrameText(double x, double y, double width, double height, double angle);
++	//! the opened layers: true if a second group (the moved contents of a clip) is to be closed too
++	std::vector<bool> m_layerDouble;
++	//! writes a clip path, returns its index
++	int writeClip(const RVNGPropertyListVector *path);
+ 	//! index uses when fill=bitmap
+ 	int m_patternIndex;
+ 	int m_arrowStartIndex /** start arrow index*/, m_arrowEndIndex /** end arrow index */;
+@@ -232,6 +275,16 @@
+ 	m_style(),
+ 	m_gradientIndex(1),
+ 	m_shadowIndex(1),
++	m_clipIndex(1),
++	m_pendingStyle(),
++	m_hasPendingStyle(false),
++	m_hasBBox(false),
++	m_maskIndex(1),
++	m_currentMask(-1),
++	m_inText(false),
++	m_textProps(),
++	m_paragraphs(),
++	m_layerDouble(),
+ 	m_patternIndex(1),
+ 	m_arrowStartIndex(1),
+ 	m_arrowEndIndex(1),
+@@ -281,9 +334,622 @@
+ 		m_outputSink << "\"\n";
+ 		writeStyle(isClosed);
+ 		m_outputSink << "/>\n";
++	}
++}
++
++
++// ---- images: libcdr's bitmaps are uncompressed BMPs (24 bits, or 32 with an alpha that browsers
++// ignore in a BMP: transparent backgrounds came out black). Written as PNGs: far smaller too. ----
++
++namespace
++{
++void pngChunk(std::string &png, const char *type, const unsigned char *data, size_t length)
++{
++	const unsigned char size[4] = { (unsigned char)(length >> 24), (unsigned char)(length >> 16), (unsigned char)(length >> 8), (unsigned char)length };
++	png.append((const char *)size, 4);
++	png.append(type, 4);
++	if (length)
++		png.append((const char *)data, length);
++	unsigned long crc = crc32(0L, (const unsigned char *)type, 4);
++	if (length)
++		crc = crc32(crc, data, (unsigned)length);
++	const unsigned char sum[4] = { (unsigned char)(crc >> 24), (unsigned char)(crc >> 16), (unsigned char)(crc >> 8), (unsigned char)crc };
++	png.append((const char *)sum, 4);
++}
++
++unsigned bmpU32(const unsigned char *p)
++{
++	return (unsigned)p[0] | ((unsigned)p[1] << 8) | ((unsigned)p[2] << 16) | ((unsigned)p[3] << 24);
++}
++
++// false if it is not a plain 24 or 32 bit BMP (then the image is left as it is)
++bool bmpToPng(const unsigned char *bmp, unsigned long length, std::string &png)
++{
++	if (!bmp || length < 54 || bmp[0] != 'B' || bmp[1] != 'M')
++		return false;
++	const unsigned offset = bmpU32(bmp + 10), headerSize = bmpU32(bmp + 14);
++	const int width = (int)bmpU32(bmp + 18), signedHeight = (int)bmpU32(bmp + 22);
++	const unsigned bpp = bmp[28] | (bmp[29] << 8), compression = bmpU32(bmp + 30);
++	if (headerSize < 40 || (bpp != 24 && bpp != 32) || compression != 0 || width <= 0 || signedHeight == 0 || width > 30000)
++		return false;
++	const unsigned long height = signedHeight < 0 ? -(long)signedHeight : signedHeight;
++	const unsigned long stride = ((unsigned long)width * bpp + 31) / 32 * 4;
++	if (height > 30000 || offset > length || (length - offset) / stride < height)
++		return false;
++	const unsigned char *pixels = bmp + offset;
++	// (as browsers read a 32 bit BMP: its alpha counts only if some pixel has one)
++	bool alpha = false;
++	if (bpp == 32)
++	{
++		bool anyAlpha = false, anyClear = false;
++		for (unsigned long y = 0; y < height && !(anyAlpha && anyClear); ++y)
++		{
++			const unsigned char *row = pixels + y * stride;
++			for (int x = 0; x < width; ++x)
++			{
++				if (row[4 * x + 3])
++					anyAlpha = true;
++				if (row[4 * x + 3] != 0xff)
++					anyClear = true;
++			}
++		}
++		alpha = anyAlpha && anyClear;
++	}
++	const unsigned channels = alpha ? 4 : 3, step = bpp / 8;
++	const unsigned long lineSize = 1 + (unsigned long)width * channels;
++	std::vector<unsigned char> raw;
++	try
++	{
++		raw.resize(lineSize * height);
++	}
++	catch (...)
++	{
++		return false;
++	}
++	for (unsigned long y = 0; y < height; ++y)
++	{
++		const unsigned char *row = pixels + (signedHeight < 0 ? y : height - 1 - y) * stride;
++		unsigned char *out = &raw[y * lineSize];
++		*out++ = 1;   // the Sub filter: each byte less the pixel's before it
++		unsigned char previous[4] = { 0, 0, 0, 0 };
++		for (int x = 0; x < width; ++x, row += step)
++		{
++			const unsigned char pixel[4] = { row[2], row[1], row[0], (unsigned char)(alpha ? row[3] : 0xff) };
++			for (unsigned c = 0; c < channels; ++c)
++			{
++				*out++ = (unsigned char)(pixel[c] - previous[c]);
++				previous[c] = pixel[c];
++			}
++		}
++	}
++	uLongf packedSize = compressBound((uLong)raw.size());
++	std::vector<unsigned char> packed;
++	try
++	{
++		packed.resize(packedSize);
++	}
++	catch (...)
++	{
++		return false;
++	}
++	if (compress2(&packed[0], &packedSize, &raw[0], (uLong)raw.size(), raw.size() > (4u << 20) ? 1 : 6) != Z_OK)
++		return false;
++	png.assign("\x89PNG\r\n\x1a\n", 8);
++	const unsigned char header[13] =
++	{
++		(unsigned char)(width >> 24), (unsigned char)(width >> 16), (unsigned char)(width >> 8), (unsigned char)width,
++		(unsigned char)(height >> 24), (unsigned char)(height >> 16), (unsigned char)(height >> 8), (unsigned char)height,
++		8, (unsigned char)(alpha ? 6 : 2), 0, 0, 0
++	};
++	pngChunk(png, "IHDR", header, 13);
++	pngChunk(png, "IDAT", &packed[0], packedSize);
++	pngChunk(png, "IEND", nullptr, 0);
++	return true;
++}
++
++// the data: URL of an image (base64 as librevenge passes it)
++std::string imageURL(const RVNGString &mimeType, const RVNGString &base64)
++{
++	if (mimeType == "image/bmp")
++	{
++		const RVNGBinaryData data(base64);
++		std::string png;
++		if (bmpToPng(data.getDataBuffer(), data.size(), png))
++		{
++			const RVNGBinaryData pngData((const unsigned char *)png.data(), (unsigned long)png.size());
++			return std::string("data:image/png;base64,") + pngData.getBase64Data().cstr();
++		}
++	}
++	return std::string("data:") + RVNGString::escapeXML(mimeType).cstr() + ";base64," + RVNGString::escapeXML(base64).cstr();
++}
++}
++
++// ---- text (libcdr): CorelDRAW's layout rules, as far as they go without the fonts' metrics ----
++
++namespace
++{
++// typical shares of the font size (the real ones are the font's, not known here)
++const double TEXT_ASCENT = 0.92, TEXT_DESCENT = 0.23, TEXT_SPACE = 0.28;
++
++double spanSize(const RVNGPropertyList &span)
++{
++	const double size = span["fo:font-size"] ? span["fo:font-size"]->getDouble() : 12.0;
++	return std::isfinite(size) && size > 0 ? size : 12.0;
++}
++
++// a font name inside a quoted CSS string that is inside an XML attribute
++std::string cssFontName(const RVNGString &name)
++{
++	std::string plain;
++	for (const char *c = name.cstr(); *c; ++c)
++		if (*c != '\'' && *c != '"' && *c != '\\' && *c != ';' && (unsigned char)*c >= 0x20)
++			plain += *c;
++	return RVNGString::escapeXML(plain.c_str()).cstr();
++}
++
++double finiteAngle(const RVNGProperty *prop)
++{
++	double angle = prop ? prop->getDouble() : 0.0;
++	if (!std::isfinite(angle))
++		return 0.0;
++	return std::fmod(angle, 360.0);
++}
++}
++
++void RVNGSVGDrawingGeneratorPrivate::writeText()
++{
++	double x = 0.0, y = 0.0, width = 0.0, height = 0.0;
++	if (m_textProps["svg:x"] && m_textProps["svg:y"])
++	{
++		x = 72*getInchValue(*m_textProps["svg:x"]);
++		y = 72*getInchValue(*m_textProps["svg:y"]);
++	}
++	if (m_textProps["svg:width"])
++		width = 72*getInchValue(*m_textProps["svg:width"]);
++	if (m_textProps["svg:height"])
++		height = 72*getInchValue(*m_textProps["svg:height"]);
++	const double angle = finiteAngle(m_textProps["librevenge:rotate"]);
++	bool any = false;
++	for (const auto &paragraph : m_paragraphs)
++		for (const auto &span : paragraph.m_spans)
++			if (!span.m_text.empty())
++				any = true;
++	if (!any || !std::isfinite(x) || !std::isfinite(y))
++		return;
++	if (width > 0.05 && height > 0.05)
++	{
++		writeFrameText(x, y, width, height, angle);
++		return;
++	}
++	// an artistic text's line breaks are characters of its text: one paragraph a line here
++	std::vector<TextParagraph> lines;
++	for (const auto &paragraph : m_paragraphs)
++	{
++		lines.push_back(TextParagraph());
++		lines.back().m_props = paragraph.m_props;
++		for (const auto &span : paragraph.m_spans)
++		{
++			std::string::size_type start = 0;
++			while (true)
++			{
++				const std::string::size_type end = span.m_text.find_first_of("\r\n", start);
++				TextSpan piece;
++				piece.m_props = span.m_props;
++				piece.m_text = span.m_text.substr(start, end == std::string::npos ? std::string::npos : end - start);
++				lines.back().m_spans.push_back(piece);
++				if (end == std::string::npos)
++					break;
++				start = end + 1;
++				if (span.m_text[end] == '\r' && start < span.m_text.size() && span.m_text[start] == '\n')
++					++start;
++				lines.push_back(TextParagraph());
++				lines.back().m_props = paragraph.m_props;
++			}
++		}
++	}
++	m_paragraphs.swap(lines);
++	writeArtisticText(x, y, angle);
++}
++
++// A text without a frame: one line a paragraph, the first baseline at (x, y), which is the
++// alignment point; the text is turned around it.
++void RVNGSVGDrawingGeneratorPrivate::writeArtisticText(double x, double y, double angle)
++{
++	double scale = 1.0;   // a stretched or squeezed text (the whole text: it is its transform)
++	for (const auto &paragraph : m_paragraphs)
++		for (const auto &span : paragraph.m_spans)
++			if (span.m_props["style:text-scale"] && scale == 1.0)
++				scale = span.m_props["style:text-scale"]->getDouble();
++	if (!std::isfinite(scale) || scale <= 0.01 || scale > 100)
++		scale = 1.0;
++	m_outputSink << "<" << getNamespaceAndDelim() << "g transform=\"translate(" << doubleToString(x) << "," << doubleToString(y) << ")";
++	if (angle < 0 || angle > 0)
++		m_outputSink << " rotate(" << doubleToString(angle) << ")";
++	if (scale < 1.0 || scale > 1.0)
++		m_outputSink << " scale(" << doubleToString(scale) << ",1)";
++	m_outputSink << "\"><" << getNamespaceAndDelim() << "text xml:space=\"preserve\" style=\"white-space:pre\">";
++	double lineY = 0.0, previousSize = 0.0;
++	bool first = true;
++	for (const auto &paragraph : m_paragraphs)
++	{
++		if (paragraph.m_spans.empty())
++			continue;
++		double size = 0.0;
++		for (const auto &span : paragraph.m_spans)
++			size = (std::max)(size, spanSize(span.m_props));
++		if (!first)
++		{
++			// a baseline is spacing x (the previous line's descent + this line's ascent) lower
++			const RVNGProperty *lineHeight = paragraph.m_props["fo:line-height"];
++			if (lineHeight && lineHeight->getUnit() == RVNG_POINT)
++				lineY += lineHeight->getDouble();
++			else
++				lineY += (lineHeight ? lineHeight->getDouble() : 1.0) * (TEXT_DESCENT * previousSize + TEXT_ASCENT * size);
++		}
++		first = false;
++		previousSize = size;
++		const char *anchor = "start";
++		if (paragraph.m_props["fo:text-align"])
++		{
++			const RVNGString align = paragraph.m_props["fo:text-align"]->getStr();
++			if (align == "center")
++				anchor = "middle";
++			else if (align == "end")
++				anchor = "end";
++		}
++		m_outputSink << "<" << getNamespaceAndDelim() << "tspan x=\"0\" y=\"" << doubleToString(lineY) << "\" text-anchor=\"" << anchor << "\">";
++		double shiftX = 0.0, shiftY = 0.0;   // where the previous span's characters were moved to
++		for (const auto &span : paragraph.m_spans)
++		{
++			if (span.m_text.empty())
++				continue;
++			const RVNGPropertyList &props = span.m_props;
++			const double spanFontSize = spanSize(props);
++			m_outputSink << "<" << getNamespaceAndDelim() << "tspan font-size=\"" << doubleToString(spanFontSize) << "\"";
++			if (props["style:font-name"])
++				m_outputSink << " font-family=\"" << RVNGString::escapeXML(props["style:font-name"]->getStr()).cstr() << "\"";
++			if (props["fo:font-style"])
++				m_outputSink << " font-style=\"" << RVNGString::escapeXML(props["fo:font-style"]->getStr()).cstr() << "\"";
++			if (props["fo:font-weight"])
++				m_outputSink << " font-weight=\"" << RVNGString::escapeXML(props["fo:font-weight"]->getStr()).cstr() << "\"";
++			if (props["draw:fill"] && props["draw:fill"]->getStr() == "none")
++				m_outputSink << " fill=\"none\"";
++			else if (props["fo:color"])
++				m_outputSink << " fill=\"" << RVNGString::escapeXML(props["fo:color"]->getStr()).cstr() << "\"";
++			if (props["draw:stroke"] && props["draw:stroke"]->getStr() == "solid" && props["svg:stroke-color"])
++			{
++				double strokeWidth = props["svg:stroke-width"] ? 72*getInchValue(*props["svg:stroke-width"]) : 0.0;
++				if (!std::isfinite(strokeWidth) || strokeWidth <= 0)
++					strokeWidth = 0.2;   // a hairline
++				m_outputSink << " stroke=\"" << RVNGString::escapeXML(props["svg:stroke-color"]->getStr()).cstr() << "\" stroke-width=\"" << doubleToString(strokeWidth / scale) << "\" stroke-linejoin=\"round\"";
++			}
++			// the spacings are shares of a space's width; a space is space x (word - character)
++			// wide, and SVG adds the letter spacing to it too
++			const double charSpacing = props["libcdr:letter-spacing"] ? props["libcdr:letter-spacing"]->getDouble() : 0.0;
++			const double wordSpacing = props["libcdr:word-spacing"] ? props["libcdr:word-spacing"]->getDouble() : 1.0;
++			if (std::isfinite(charSpacing) && (charSpacing < 0 || charSpacing > 0))
++				m_outputSink << " letter-spacing=\"" << doubleToString(charSpacing * TEXT_SPACE * spanFontSize) << "\"";
++			if (std::isfinite(wordSpacing) && std::isfinite(charSpacing) && (charSpacing < 0 || charSpacing > 0 || wordSpacing < 1 || wordSpacing > 1))
++				m_outputSink << " word-spacing=\"" << doubleToString((wordSpacing - 2 * charSpacing - 1.0) * TEXT_SPACE * spanFontSize) << "\"";
++			// characters moved (ems, y up) and turned (counter-clockwise): dx and dy move all that
++			// follows too, so each span undoes the previous one's
++			const double newShiftX = (props["libcdr:shift-x"] ? props["libcdr:shift-x"]->getDouble() : 0.0) * spanFontSize;
++			const double newShiftY = (props["libcdr:shift-y"] ? props["libcdr:shift-y"]->getDouble() : 0.0) * spanFontSize;
++			if (std::isfinite(newShiftX) && std::isfinite(newShiftY))
++			{
++				if (std::fabs(newShiftX - shiftX) > 1e-4)
++					m_outputSink << " dx=\"" << doubleToString(newShiftX - shiftX) << "\"";
++				if (std::fabs(newShiftY - shiftY) > 1e-4)
++					m_outputSink << " dy=\"" << doubleToString(-(newShiftY - shiftY)) << "\"";
++				shiftX = newShiftX;
++				shiftY = newShiftY;
++			}
++			const double turn = finiteAngle(props["libcdr:rotate"]);
++			if (turn < 0 || turn > 0)
++				m_outputSink << " rotate=\"" << doubleToString(-turn) << "\"";
++			m_outputSink << ">" << span.m_text << "</" << getNamespaceAndDelim() << "tspan>";
++		}
++		m_outputSink << "</" << getNamespaceAndDelim() << "tspan>";
++	}
++	m_outputSink << "</" << getNamespaceAndDelim() << "text></" << getNamespaceAndDelim() << "g>\n";
++}
++
++// A text in a frame (paragraph text): its lines are broken at the frame's width, which needs
++// the fonts: left to the viewer, as HTML in a foreignObject. The frame is turned around its
++// centre. (Drawn FRAME_SCALE times bigger and scaled down: browsers have a minimum font size.)
++void RVNGSVGDrawingGeneratorPrivate::writeFrameText(double x, double y, double width, double height, double angle)
++{
++	static const double FRAME_SCALE = 8.0;
++	m_outputSink << "<" << getNamespaceAndDelim() << "g transform=\"";
++	if (angle < 0 || angle > 0)
++		m_outputSink << "rotate(" << doubleToString(angle) << "," << doubleToString(x + width / 2) << "," << doubleToString(y + height / 2) << ") ";
++	m_outputSink << "translate(" << doubleToString(x) << "," << doubleToString(y) << ") scale(" << doubleToString(1.0 / FRAME_SCALE) << ")\">";
++	m_outputSink << "<" << getNamespaceAndDelim() << "foreignObject x=\"0\" y=\"0\" width=\"" << doubleToString(width * FRAME_SCALE)
++	             << "\" height=\"" << doubleToString(height * FRAME_SCALE) << "\" style=\"overflow:visible\">";
++	m_outputSink << "<div xmlns=\"http://www.w3.org/1999/xhtml\" style=\"margin:0;padding:0;width:" << doubleToString(width * FRAME_SCALE)
++	             << "px;color:#000;text-size-adjust:none;-webkit-text-size-adjust:none\">";
++	double previousAfter = 0.0, previousSpacing = 1.0;
++	bool first = true;
++	for (const auto &paragraph : m_paragraphs)
++	{
++		if (paragraph.m_spans.empty())
++			continue;
++		double smallest = 0.0;
++		for (const auto &span : paragraph.m_spans)
++			smallest = smallest > 0 ? (std::min)(smallest, spanSize(span.m_props)) : spanSize(span.m_props);
++		const RVNGPropertyList &para = paragraph.m_props;
++		m_outputSink << "<p style=\"margin:0;padding:0;white-space:pre-wrap;overflow-wrap:break-word;font-size:" << doubleToString(smallest * FRAME_SCALE) << "px;";
++		// the line spacing: a share of the characters' height (ascent + descent), or points
++		const RVNGProperty *lineHeight = para["fo:line-height"];
++		const bool lineInPoints = lineHeight && lineHeight->getUnit() == RVNG_POINT;
++		double spacing = lineHeight ? lineHeight->getDouble() : 1.0;
++		if (!std::isfinite(spacing) || spacing <= 0)
++			spacing = 1.0;
++		if (lineInPoints)
++			m_outputSink << "line-height:" << doubleToString(spacing * FRAME_SCALE) << "px;";
++		else
++			m_outputSink << "line-height:" << doubleToString(spacing * (TEXT_ASCENT + TEXT_DESCENT)) << ";";
++		// a paragraph's first line is (before + the previous paragraph's after) lower than the
++		// previous line, in place of the line spacing
++		if (!first && para["fo:margin-top"] && !lineInPoints && para["fo:margin-top"]->getUnit() != RVNG_POINT)
++		{
++			const double gap = para["fo:margin-top"]->getDouble() + previousAfter - previousSpacing;
++			if (std::isfinite(gap) && (gap > 0.005 || gap < -0.005))
++				m_outputSink << "margin-top:" << doubleToString(gap * (TEXT_ASCENT + TEXT_DESCENT)) << "em;";
++		}
++		else if (!first && para["fo:margin-top"] && para["fo:margin-top"]->getUnit() == RVNG_POINT && lineInPoints)
++		{
++			const double gap = para["fo:margin-top"]->getDouble() + previousAfter - spacing;
++			if (std::isfinite(gap) && (gap > 0.05 || gap < -0.05))
++				m_outputSink << "margin-top:" << doubleToString(gap * FRAME_SCALE) << "px;";
++		}
++		previousAfter = para["fo:margin-bottom"] ? para["fo:margin-bottom"]->getDouble() : 0.0;
++		previousSpacing = spacing;
++		first = false;
++		if (para["fo:text-align"])
++		{
++			const RVNGString align = para["fo:text-align"]->getStr();
++			if (align == "center")
++				m_outputSink << "text-align:center;";
++			else if (align == "end")
++				m_outputSink << "text-align:right;";
++			else if (align == "justify")
++				m_outputSink << "text-align:justify;";
++			else if (align == "full")
++				m_outputSink << "text-align:justify;text-align-last:justify;";
++			else
++				m_outputSink << "text-align:left;";
++		}
++		m_outputSink << "\">";
++		for (const auto &span : paragraph.m_spans)
++		{
++			const RVNGPropertyList &props = span.m_props;
++			m_outputSink << "<span style=\"font-size:" << doubleToString(spanSize(props) * FRAME_SCALE) << "px;";
++			if (props["style:font-name"])
++				m_outputSink << "font-family:'" << cssFontName(props["style:font-name"]->getStr()) << "',sans-serif;";
++			if (props["fo:font-style"] && props["fo:font-style"]->getStr() == "italic")
++				m_outputSink << "font-style:italic;";
++			if (props["fo:font-weight"] && props["fo:font-weight"]->getStr() == "bold")
++				m_outputSink << "font-weight:bold;";
++			if (props["draw:fill"] && props["draw:fill"]->getStr() == "none")
++				m_outputSink << "color:transparent;";
++			else if (props["fo:color"])
++				m_outputSink << "color:" << RVNGString::escapeXML(props["fo:color"]->getStr()).cstr() << ";";
++			if (props["draw:stroke"] && props["draw:stroke"]->getStr() == "solid" && props["svg:stroke-color"])
++			{
++				double strokeWidth = props["svg:stroke-width"] ? 72*getInchValue(*props["svg:stroke-width"]) : 0.0;
++				if (!std::isfinite(strokeWidth) || strokeWidth <= 0)
++					strokeWidth = 0.2;
++				m_outputSink << "-webkit-text-stroke:" << doubleToString(strokeWidth * FRAME_SCALE) << "px " << RVNGString::escapeXML(props["svg:stroke-color"]->getStr()).cstr() << ";";
++			}
++			const double charSpacing = props["libcdr:letter-spacing"] ? props["libcdr:letter-spacing"]->getDouble() : 0.0;
++			const double wordSpacing = props["libcdr:word-spacing"] ? props["libcdr:word-spacing"]->getDouble() : 1.0;
++			if (std::isfinite(charSpacing) && (charSpacing < 0 || charSpacing > 0))
++				m_outputSink << "letter-spacing:" << doubleToString(charSpacing * TEXT_SPACE) << "em;";
++			if (std::isfinite(wordSpacing) && std::isfinite(charSpacing) && (charSpacing < 0 || charSpacing > 0 || wordSpacing < 1 || wordSpacing > 1))
++				m_outputSink << "word-spacing:" << doubleToString((wordSpacing - 2 * charSpacing - 1.0) * TEXT_SPACE) << "em;";
++			// (an empty paragraph: a line of its font's height)
++			m_outputSink << "\">" << (span.m_text.empty() ? "&#8203;" : span.m_text.c_str()) << "</span>";
++		}
++		m_outputSink << "</p>";
++	}
++	m_outputSink << "</div></" << getNamespaceAndDelim() << "foreignObject></" << getNamespaceAndDelim() << "g>\n";
++}
++
++// The box of a path: its nodes and control points, and for an arc its whole ellipse.
++void RVNGSVGDrawingGeneratorPrivate::pathBBox(const RVNGPropertyListVector *path)
++{
++	m_hasBBox = false;
++	if (!path)
++		return;
++	double minX = 0, minY = 0, maxX = 0, maxY = 0, lastX = 0, lastY = 0;
++	bool any = false;
++	const auto add = [&](double x, double y)
++	{
++		if (!std::isfinite(x) || !std::isfinite(y))
++			return;
++		if (!any)
++		{
++			minX = maxX = x;
++			minY = maxY = y;
++			any = true;
++			return;
++		}
++		minX = (std::min)(minX, x);
++		maxX = (std::max)(maxX, x);
++		minY = (std::min)(minY, y);
++		maxY = (std::max)(maxY, y);
++	};
++	for (unsigned long i = 0; i < path->count(); ++i)
++	{
++		const RVNGPropertyList &node = (*path)[i];
++		if (!node["librevenge:path-action"] || !node["svg:x"] || !node["svg:y"])
++			continue;
++		const char action = node["librevenge:path-action"]->getStr().cstr()[0];
++		const double x = 72 * getInchValue(*node["svg:x"]), y = 72 * getInchValue(*node["svg:y"]);
++		if (node["svg:x1"] && node["svg:y1"])
++			add(72 * getInchValue(*node["svg:x1"]), 72 * getInchValue(*node["svg:y1"]));
++		if (node["svg:x2"] && node["svg:y2"])
++			add(72 * getInchValue(*node["svg:x2"]), 72 * getInchValue(*node["svg:y2"]));
++		if (action == 'A' && node["svg:rx"] && node["svg:ry"] && any)
++		{
++			// the centre of the arc's ellipse (SVG 1.1, F.6.5)
++			double rx = std::fabs(72 * getInchValue(*node["svg:rx"])), ry = std::fabs(72 * getInchValue(*node["svg:ry"]));
++			const double phi = (node["librevenge:rotate"] ? node["librevenge:rotate"]->getDouble() : 0) * M_PI / 180;
++			const bool large = node["librevenge:large-arc"] ? node["librevenge:large-arc"]->getInt() != 0 : true;
++			const bool sweep = node["librevenge:sweep"] ? node["librevenge:sweep"]->getInt() != 0 : true;
++			const double dx = (lastX - x) / 2, dy = (lastY - y) / 2;
++			const double x1 = std::cos(phi) * dx + std::sin(phi) * dy, y1 = -std::sin(phi) * dx + std::cos(phi) * dy;
++			if (rx > 0 && ry > 0 && std::isfinite(phi))
++			{
++				const double lambda = x1 * x1 / (rx * rx) + y1 * y1 / (ry * ry);
++				if (lambda > 1)
++				{
++					rx *= std::sqrt(lambda);
++					ry *= std::sqrt(lambda);
++				}
++				const double den = rx * rx * y1 * y1 + ry * ry * x1 * x1;
++				double k = den > 0 ? (rx * rx * ry * ry - den) / den : 0;
++				k = std::sqrt(k > 0 ? k : 0) * (large == sweep ? -1 : 1);
++				const double cxp = k * rx * y1 / ry, cyp = -k * ry * x1 / rx;
++				const double cx = std::cos(phi) * cxp - std::sin(phi) * cyp + (lastX + x) / 2;
++				const double cy = std::sin(phi) * cxp + std::cos(phi) * cyp + (lastY + y) / 2;
++				const double hw = std::sqrt(rx * rx * std::cos(phi) * std::cos(phi) + ry * ry * std::sin(phi) * std::sin(phi));
++				const double hh = std::sqrt(rx * rx * std::sin(phi) * std::sin(phi) + ry * ry * std::cos(phi) * std::cos(phi));
++				add(cx - hw, cy - hh);
++				add(cx + hw, cy + hh);
++			}
++		}
++		add(x, y);
++		lastX = x;
++		lastY = y;
+ 	}
++	if (!any)
++		return;
++	m_bbox[0] = minX;
++	m_bbox[1] = minY;
++	m_bbox[2] = maxX - minX;
++	m_bbox[3] = maxY - minY;
++	m_hasBBox = true;
+ }
+ 
++// A fountain fill as CorelDRAW draws it, from libcdr's own properties: the type, the angle
++// (degrees, counter-clockwise), the centre's offset and the edge pad (shares of the box) and the
++// stops from the start colour to the end colour. A linear one spans the box along its angle; a
++// radial one has its start colour at the box's farthest corner and its end colour at the centre.
++// (A conical or a square one: left to the plain gradient.)
++bool RVNGSVGDrawingGeneratorPrivate::writeCdrGradient()
++{
++	const RVNGPropertyListVector *stops = m_style.child("libcdr:gradient-stops");
++	if (!stops || stops->count() < 2 || !m_style["libcdr:gradient-type"])
++		return false;
++	const std::string type(m_style["libcdr:gradient-type"]->getStr().cstr());
++	const bool linear = type == "linear", radial = type == "radial";
++	if (!(radial || (linear && m_hasBBox)))
++		return false;
++	const auto number = [this](const char *name)
++	{
++		const double v = m_style[name] ? m_style[name]->getDouble() : 0.0;
++		return std::isfinite(v) ? v : 0.0;
++	};
++	double edge = number("libcdr:gradient-edge");
++	edge = edge < 0 ? 0 : (edge > 0.49 ? 0.49 : edge);
++	struct Stop
++	{
++		double offset;
++		std::string colour;   // (with its opacity, when it has one)
++	};
++	std::vector<Stop> list;
++	for (unsigned long i = 0; i < stops->count(); ++i)
++	{
++		const RVNGPropertyList &stop = (*stops)[i];
++		if (!stop["svg:offset"] || !stop["svg:stop-color"])
++			return false;
++		double offset = stop["svg:offset"]->getDouble();
++		if (!std::isfinite(offset))
++			return false;
++		offset = offset < 0 ? 0 : (offset > 1 ? 1 : offset);
++		std::string colour(RVNGString::escapeXML(stop["svg:stop-color"]->getStr()).cstr());
++		if (stop["svg:stop-opacity"])
++		{
++			const double opacity = stop["svg:stop-opacity"]->getDouble();
++			if (std::isfinite(opacity) && opacity >= 0 && opacity < 1)
++				colour += "\" stop-opacity=\"" + doubleToString(opacity);
++		}
++		list.push_back(Stop{offset, colour});
++	}
++	m_outputSink << "<" << getNamespaceAndDelim() << "defs>\n";
++	if (linear)
++	{
++		const double angle = number("libcdr:gradient-angle") * M_PI / 180;
++		const double dx = std::cos(angle), dy = -std::sin(angle);   // (y grows downwards)
++		const double half = (std::fabs(m_bbox[2] * dx) + std::fabs(m_bbox[3] * dy)) / 2;
++		const double cx = m_bbox[0] + m_bbox[2] / 2, cy = m_bbox[1] + m_bbox[3] / 2;
++		m_outputSink << "  <" << getNamespaceAndDelim() << "linearGradient id=\"grad" << m_gradientIndex++ << "\" gradientUnits=\"userSpaceOnUse\""
++		             << " x1=\"" << doubleToString(cx - dx * half) << "\" y1=\"" << doubleToString(cy - dy * half)
++		             << "\" x2=\"" << doubleToString(cx + dx * half) << "\" y2=\"" << doubleToString(cy + dy * half) << "\">\n";
++		for (const auto &stop : list)
++			m_outputSink << "    <" << getNamespaceAndDelim() << "stop offset=\"" << doubleToString(100 * (edge + stop.offset * (1 - 2 * edge)))
++			             << "%\" stop-color=\"" << stop.colour << "\"/>\n";
++		m_outputSink << "  </" << getNamespaceAndDelim() << "linearGradient>\n";
++	}
++	else
++	{
++		const double cx = 0.5 + number("libcdr:gradient-center-x"), cy = 0.5 - number("libcdr:gradient-center-y");
++		const double fx = cx > 0.5 ? cx : 1 - cx, fy = cy > 0.5 ? cy : 1 - cy;
++		m_outputSink << "  <" << getNamespaceAndDelim() << "radialGradient id=\"grad" << m_gradientIndex++ << "\" cx=\"" << doubleToString(cx)
++		             << "\" cy=\"" << doubleToString(cy) << "\" r=\"" << doubleToString(std::sqrt(fx * fx + fy * fy)) << "\">\n";
++		for (size_t i = list.size(); i > 0; --i)
++			m_outputSink << "    <" << getNamespaceAndDelim() << "stop offset=\"" << doubleToString(100 * (1 - list[i - 1].offset) * (1 - 2 * edge))
++			             << "%\" stop-color=\"" << list[i - 1].colour << "\"/>\n";
++		m_outputSink << "  </" << getNamespaceAndDelim() << "radialGradient>\n";
++	}
++	m_outputSink << "</" << getNamespaceAndDelim() << "defs>\n";
++	return true;
++}
++
++void RVNGSVGDrawingGeneratorPrivate::applyStyle()
++{
++	if (!m_hasPendingStyle)
++		return;
++	m_hasPendingStyle = false;
++	m_currentMask = -1;
++	setStyle(m_pendingStyle);
++	m_pendingStyle.clear();
++}
++
++std::string RVNGSVGDrawingGeneratorPrivate::objectCss(const RVNGPropertyList &propList)
++{
++	std::string css;
++	if (propList["libcdr:opacity"])
++	{
++		const double opacity = propList["libcdr:opacity"]->getDouble();
++		if (std::isfinite(opacity) && opacity >= 0 && opacity < 1)
++			css += "opacity: " + doubleToString(opacity) + "; ";
++	}
++	if (propList["libcdr:blend-mode"])
++	{
++		// (a CSS keyword: letters and hyphens only)
++		const std::string mode(propList["libcdr:blend-mode"]->getStr().cstr());
++		bool plain = !mode.empty() && mode.size() < 24;
++		for (char c : mode)
++			if (!((c >= 'a' && c <= 'z') || c == '-'))
++				plain = false;
++		if (plain)
++			css += "mix-blend-mode: " + mode + "; ";
++	}
++	return css;
++}
++
++int RVNGSVGDrawingGeneratorPrivate::writeClip(const RVNGPropertyListVector *path)
++{
++	m_outputSink << "<" << getNamespaceAndDelim() << "defs><" << getNamespaceAndDelim() << "clipPath id=\"clip" << m_clipIndex << "\">";
++	m_outputSink << "<" << getNamespaceAndDelim() << "path clip-rule=\"evenodd\" d=\" ";
++	writePathData(m_outputSink, path);
++	m_outputSink << "\"/></" << getNamespaceAndDelim() << "clipPath></" << getNamespaceAndDelim() << "defs>\n";
++	return m_clipIndex++;
++}
++
+ void RVNGSVGDrawingGeneratorPrivate::setStyle(const RVNGPropertyList &propList)
+ {
+ 	m_style.clear();
+@@ -333,8 +999,11 @@
+ 		m_outputSink << "</" << getNamespaceAndDelim() << "defs>";
+ 	}
+ 
+-	if (m_style["draw:fill"] && m_style["draw:fill"]->getStr() == "gradient")
++	if (m_style["draw:fill"] && m_style["draw:fill"]->getStr() == "gradient" && writeCdrGradient())
+ 	{
++	}
++	else if (m_style["draw:fill"] && m_style["draw:fill"]->getStr() == "gradient")
++	{
+ 		double angle = (m_style["draw:angle"] ? m_style["draw:angle"]->getDouble() : 0.0);
+ 		angle *= -1.0;
+ 		if (!std::isfinite(angle))
+@@ -515,7 +1184,38 @@
+ 	}
+ 	else if (m_style["draw:fill"] && m_style["draw:fill"]->getStr() == "bitmap" && m_style["draw:fill-image"] && m_style["librevenge:mime-type"])
+ 	{
++		// (libcdr's own: where one tile lies, a matrix from the unit square)
++		static const char *const tileNames[6] = { "libcdr:tile-a", "libcdr:tile-b", "libcdr:tile-c", "libcdr:tile-d", "libcdr:tile-e", "libcdr:tile-f" };
++		bool hasTile = true;
++		double tile[6] = { 1, 0, 0, 1, 0, 0 };
++		for (int i = 0; i < 6; ++i)
++		{
++			if (m_style[tileNames[i]] && std::isfinite(m_style[tileNames[i]]->getDouble()))
++				tile[i] = 72 * m_style[tileNames[i]]->getDouble();
++			else
++				hasTile = false;
++		}
+ 		m_outputSink << "<" << getNamespaceAndDelim() << "defs>\n";
++		// (the tile in its own size, and the matrix without it: a PDF made from a pattern of a
++		// unit square scaled up had the tile drawn in a pixel or two by some readers)
++		const double tileWidth = std::sqrt(tile[0] * tile[0] + tile[1] * tile[1]), tileHeight = std::sqrt(tile[2] * tile[2] + tile[3] * tile[3]);
++		if (hasTile && (tileWidth < 1e-6 || tileHeight < 1e-6))
++			hasTile = false;
++		if (hasTile)
++		{
++			m_outputSink << "  <" << getNamespaceAndDelim() << "pattern id=\"img" << m_patternIndex++ << "\" patternUnits=\"userSpaceOnUse\" width=\""
++			             << doubleToString(tileWidth) << "\" height=\"" << doubleToString(tileHeight) << "\" patternTransform=\"matrix("
++			             << doubleToString(tile[0] / tileWidth) << " " << doubleToString(tile[1] / tileWidth) << " "
++			             << doubleToString(tile[2] / tileHeight) << " " << doubleToString(tile[3] / tileHeight) << " "
++			             << doubleToString(tile[4]) << " " << doubleToString(tile[5]);
++			m_outputSink << ")\">\n<" << getNamespaceAndDelim() << "image x=\"0\" y=\"0\" width=\"" << doubleToString(tileWidth) << "\" height=\""
++			             << doubleToString(tileHeight) << "\" preserveAspectRatio=\"none\" xlink:href=\""
++			             << imageURL(m_style["librevenge:mime-type"]->getStr(), m_style["draw:fill-image"]->getStr()) << "\" />\n";
++			m_outputSink << "  </" << getNamespaceAndDelim() << "pattern>\n";
++			m_outputSink << "</" << getNamespaceAndDelim() << "defs>\n";
++		}
++		else
++		{
+ 		m_outputSink << "  <" << getNamespaceAndDelim() << "pattern id=\"img" << m_patternIndex++ << "\" patternUnits=\"userSpaceOnUse\" ";
+ 		if (m_style["svg:width"])
+ 			m_outputSink << "width=\"" << doubleToString(72*getInchValue(*m_style["svg:width"])) << "\" ";
+@@ -548,11 +1248,11 @@
+ 		else
+ 			m_outputSink << "height=\"100\" ";
+ 
+-		m_outputSink << "xlink:href=\"data:" << RVNGString::escapeXML(m_style["librevenge:mime-type"]->getStr()).cstr() << ";base64,";
+-		m_outputSink << RVNGString::escapeXML(m_style["draw:fill-image"]->getStr()).cstr();
++		m_outputSink << "xlink:href=\"" << imageURL(m_style["librevenge:mime-type"]->getStr(), m_style["draw:fill-image"]->getStr());
+ 		m_outputSink << "\" />\n";
+ 		m_outputSink << "  </" << getNamespaceAndDelim() << "pattern>\n";
+ 		m_outputSink << "</" << getNamespaceAndDelim() << "defs>\n";
++		}
+ 	}
+ 
+ 	// check for arrow and if find some, define a basic arrow
+@@ -581,7 +1281,9 @@
+ // create "style" attribute based on current pen and brush
+ void RVNGSVGDrawingGeneratorPrivate::writeStyle(bool /* isClosed */)
+ {
+-	m_outputSink << "style=\"";
++	if (m_currentMask >= 0)
++		m_outputSink << "mask=\"url(#mask" << m_currentMask << ")\" ";
++	m_outputSink << "style=\"" << objectCss(m_style);
+ 
+ 	double width = 1.0 / 72.0;
+ 	if (m_style["svg:stroke-width"])
+@@ -715,14 +1417,33 @@
+ 	m_pImpl->m_outputSink << "<" << m_pImpl->getNamespaceAndDelim() << "svg version=\"1.1\" xmlns";
+ 	m_pImpl->m_outputSink << (m_pImpl->m_nmSpace.empty() ? "" : ":") << m_pImpl->m_nmSpace << "=\"http://www.w3.org/2000/svg\" ";
+ 	m_pImpl->m_outputSink << "xmlns:xlink=\"http://www.w3.org/1999/xlink\" ";
+-	if (propList["svg:width"])
+-		m_pImpl->m_outputSink << "width=\"" << doubleToString(getInchValue(*propList["svg:width"])) << "in\" ";
++	// libcdr's own: the bounds of the page's drawing. When it goes past the page, the image covers
++	// both (a design drawn past the page's edges was cut otherwise); far away objects are left out
++	double x0 = 0.0, y0 = 0.0;
++	double x1 = propList["svg:width"] ? getInchValue(*propList["svg:width"]) : 0.0;
++	double y1 = propList["svg:height"] ? getInchValue(*propList["svg:height"]) : 0.0;
++	if (propList["libcdr:content-x"] && propList["libcdr:content-y"] && propList["libcdr:content-width"] && propList["libcdr:content-height"] && x1 > 0 && y1 > 0)
++	{
++		const double cx0 = getInchValue(*propList["libcdr:content-x"]), cy0 = getInchValue(*propList["libcdr:content-y"]);
++		const double cx1 = cx0 + getInchValue(*propList["libcdr:content-width"]), cy1 = cy0 + getInchValue(*propList["libcdr:content-height"]);
++		const double nx0 = (std::min)(x0, cx0), ny0 = (std::min)(y0, cy0), nx1 = (std::max)(x1, cx1), ny1 = (std::max)(y1, cy1);
++		if (std::isfinite(nx0) && std::isfinite(ny0) && std::isfinite(nx1) && std::isfinite(ny1) &&
++		        nx1 - nx0 <= 4 * x1 && ny1 - ny0 <= 4 * y1 && (nx1 - nx0 > x1 + 0.02 || ny1 - ny0 > y1 + 0.02))
++		{
++			x0 = nx0;
++			y0 = ny0;
++			x1 = nx1;
++			y1 = ny1;
++		}
++	}
++	if (propList["svg:width"])
++		m_pImpl->m_outputSink << "width=\"" << doubleToString(x1 - x0) << "in\" ";
+ 	if (propList["svg:height"])
+-		m_pImpl->m_outputSink << "height=\"" << doubleToString(getInchValue(*propList["svg:height"])) << "in\" ";
++		m_pImpl->m_outputSink << "height=\"" << doubleToString(y1 - y0) << "in\" ";
+ 	if (propList["svg:width"] && propList["svg:height"])
+ 	{
+-		m_pImpl->m_outputSink << "viewBox=\"0 0 " << doubleToString(72*getInchValue(*propList["svg:width"]));
+-		m_pImpl->m_outputSink << " " << doubleToString(72*getInchValue(*propList["svg:height"])) << "\"";
++		m_pImpl->m_outputSink << "viewBox=\"" << doubleToString(72*x0) << " " << doubleToString(72*y0) << " " << doubleToString(72*(x1 - x0));
++		m_pImpl->m_outputSink << " " << doubleToString(72*(y1 - y0)) << "\"";
+ 	}
+ 	m_pImpl->m_outputSink << " >\n";
+ }
+@@ -776,7 +1497,22 @@
+ 
+ void RVNGSVGDrawingGenerator::startLayer(const RVNGPropertyList &propList)
+ {
++	// libcdr's own: the layer shows only inside this path (page coordinates), its contents moved
++	const RVNGPropertyListVector *clip = propList.child("libcdr:clip-path");
++	const int clipIndex = clip ? m_pImpl->writeClip(clip) : 0;
++	const bool moved = propList["libcdr:translate-x"] || propList["libcdr:translate-y"];
++	m_pImpl->m_layerDouble.push_back(clip && moved);
++	if (clip && moved)
++		m_pImpl->m_outputSink << "<" << m_pImpl->getNamespaceAndDelim() << "g clip-path=\"url(#clip" << clipIndex << ")\">";
+ 	m_pImpl->m_outputSink << "<" << m_pImpl->getNamespaceAndDelim() << "g";
++	if (clip && !moved)
++		m_pImpl->m_outputSink << " clip-path=\"url(#clip" << clipIndex << ")\"";
++	if (moved)
++	{
++		const double dx = propList["libcdr:translate-x"] ? getInchValue(*propList["libcdr:translate-x"]) : 0.0;
++		const double dy = propList["libcdr:translate-y"] ? getInchValue(*propList["libcdr:translate-y"]) : 0.0;
++		m_pImpl->m_outputSink << " transform=\"translate(" << doubleToString(72*dx) << "," << doubleToString(72*dy) << ")\"";
++	}
+ 	librevenge::RVNGString layer("Layer");
+ 	if (propList["draw:layer"])
+ 		layer.append(propList["draw:layer"]->getStr());
+@@ -794,6 +1530,12 @@
+ 
+ void RVNGSVGDrawingGenerator::endLayer()
+ {
++	if (!m_pImpl->m_layerDouble.empty())
++	{
++		if (m_pImpl->m_layerDouble.back())
++			m_pImpl->m_outputSink << "</" << m_pImpl->getNamespaceAndDelim() << "g>";
++		m_pImpl->m_layerDouble.pop_back();
++	}
+ 	m_pImpl->m_outputSink << "</" << m_pImpl->getNamespaceAndDelim() << "g>\n";
+ }
+ 
+@@ -816,11 +1558,14 @@
+ 
+ void RVNGSVGDrawingGenerator::setStyle(const RVNGPropertyList &propList)
+ {
+-	m_pImpl->setStyle(propList);
++	m_pImpl->m_pendingStyle = propList;
++	m_pImpl->m_hasPendingStyle = true;
+ }
+ 
+ void RVNGSVGDrawingGenerator::drawRectangle(const RVNGPropertyList &propList)
+ {
++	m_pImpl->m_hasBBox = false;
++	m_pImpl->applyStyle();
+ 	if (!propList["svg:x"] || !propList["svg:y"] || !propList["svg:width"] || !propList["svg:height"])
+ 		return;
+ 	m_pImpl->m_outputSink << "<" << m_pImpl->getNamespaceAndDelim() << "rect ";
+@@ -834,6 +1579,8 @@
+ 
+ void RVNGSVGDrawingGenerator::drawEllipse(const RVNGPropertyList &propList)
+ {
++	m_pImpl->m_hasBBox = false;
++	m_pImpl->applyStyle();
+ 	if (!propList["svg:cx"] || !propList["svg:cy"] || !propList["svg:rx"] || !propList["svg:ry"])
+ 		return;
+ 	m_pImpl->m_outputSink << "<" << m_pImpl->getNamespaceAndDelim() << "ellipse ";
+@@ -851,6 +1598,8 @@
+ void RVNGSVGDrawingGenerator::drawPolyline(const RVNGPropertyList &propList)
+ {
+ 	const RVNGPropertyListVector *vertices = propList.child("svg:points");
++	m_pImpl->m_hasBBox = false;
++	m_pImpl->applyStyle();
+ 	if (vertices && vertices->count())
+ 		m_pImpl->drawPolySomething(*vertices, false);
+ }
+@@ -858,16 +1607,15 @@
+ void RVNGSVGDrawingGenerator::drawPolygon(const RVNGPropertyList &propList)
+ {
+ 	const RVNGPropertyListVector *vertices = propList.child("svg:points");
++	m_pImpl->m_hasBBox = false;
++	m_pImpl->applyStyle();
+ 	if (vertices && vertices->count())
+ 		m_pImpl->drawPolySomething(*vertices, true);
+ }
+ 
+-void RVNGSVGDrawingGenerator::drawPath(const RVNGPropertyList &propList)
++// the d attribute of a path (libcdr's clips use it too); true if the path is closed
++static bool writePathData(std::ostream &sink, const RVNGPropertyListVector *path)
+ {
+-	const RVNGPropertyListVector *path = propList.child("svg:d");
+-	if (!path)
+-		return;
+-	m_pImpl->m_outputSink << "<" << m_pImpl->getNamespaceAndDelim() << "path d=\" ";
+ 	bool isClosed = false;
+ 	unsigned long i=0;
+ 	for (i=0; i < path->count(); i++)
+@@ -880,43 +1628,133 @@
+ 		bool coord1Ok=coordOk && pList["svg:x1"]&&pList["svg:y1"];
+ 		bool coord2Ok=coord1Ok && pList["svg:x2"]&&pList["svg:y2"];
+ 		if (pList["svg:x"] && action[0] == 'H')
+-			m_pImpl->m_outputSink << "\nH" << doubleToString(72*getInchValue(*pList["svg:x"]));
++			sink << "\nH" << doubleToString(72*getInchValue(*pList["svg:x"]));
+ 		else if (pList["svg:y"] && action[0] == 'V')
+-			m_pImpl->m_outputSink << "\nV" << doubleToString(72*getInchValue(*pList["svg:y"]));
++			sink << "\nV" << doubleToString(72*getInchValue(*pList["svg:y"]));
+ 		else if (coordOk && (action[0] == 'M' || action[0] == 'L' || action[0] == 'T'))
+ 		{
+-			m_pImpl->m_outputSink << "\n" << action;
+-			m_pImpl->m_outputSink << doubleToString(72*getInchValue(*pList["svg:x"])) << "," << doubleToString(72*getInchValue(*pList["svg:y"]));
++			sink << "\n" << action;
++			sink << doubleToString(72*getInchValue(*pList["svg:x"])) << "," << doubleToString(72*getInchValue(*pList["svg:y"]));
+ 		}
+ 		else if (coord1Ok && (action[0] == 'Q' || action[0] == 'S'))
+ 		{
+-			m_pImpl->m_outputSink << "\n" << action;
+-			m_pImpl->m_outputSink << doubleToString(72*getInchValue(*pList["svg:x1"])) << "," << doubleToString(72*getInchValue(*pList["svg:y1"])) << " ";
+-			m_pImpl->m_outputSink << doubleToString(72*getInchValue(*pList["svg:x"])) << "," << doubleToString(72*getInchValue(*pList["svg:y"]));
++			sink << "\n" << action;
++			sink << doubleToString(72*getInchValue(*pList["svg:x1"])) << "," << doubleToString(72*getInchValue(*pList["svg:y1"])) << " ";
++			sink << doubleToString(72*getInchValue(*pList["svg:x"])) << "," << doubleToString(72*getInchValue(*pList["svg:y"]));
+ 		}
+ 		else if (coord2Ok && action[0] == 'C')
+ 		{
+-			m_pImpl->m_outputSink << "\nC";
+-			m_pImpl->m_outputSink << doubleToString(72*getInchValue(*pList["svg:x1"])) << "," << doubleToString(72*getInchValue(*pList["svg:y1"])) << " ";
+-			m_pImpl->m_outputSink << doubleToString(72*getInchValue(*pList["svg:x2"])) << "," << doubleToString(72*getInchValue(*pList["svg:y2"])) << " ";
+-			m_pImpl->m_outputSink << doubleToString(72*getInchValue(*pList["svg:x"])) << "," << doubleToString(72*getInchValue(*pList["svg:y"]));
++			sink << "\nC";
++			sink << doubleToString(72*getInchValue(*pList["svg:x1"])) << "," << doubleToString(72*getInchValue(*pList["svg:y1"])) << " ";
++			sink << doubleToString(72*getInchValue(*pList["svg:x2"])) << "," << doubleToString(72*getInchValue(*pList["svg:y2"])) << " ";
++			sink << doubleToString(72*getInchValue(*pList["svg:x"])) << "," << doubleToString(72*getInchValue(*pList["svg:y"]));
+ 		}
+ 		else if (coordOk && pList["svg:rx"] && pList["svg:ry"] && action[0] == 'A')
+ 		{
+-			m_pImpl->m_outputSink << "\nA";
+-			m_pImpl->m_outputSink << doubleToString(72*getInchValue(*pList["svg:rx"])) << "," << doubleToString(72*getInchValue(*pList["svg:ry"])) << " ";
+-			m_pImpl->m_outputSink << doubleToString(pList["librevenge:rotate"] ? pList["librevenge:rotate"]->getDouble() : 0) << " ";
+-			m_pImpl->m_outputSink << (pList["librevenge:large-arc"] ? pList["librevenge:large-arc"]->getInt() : 1) << ",";
+-			m_pImpl->m_outputSink << (pList["librevenge:sweep"] ? pList["librevenge:sweep"]->getInt() : 1) << " ";
+-			m_pImpl->m_outputSink << doubleToString(72*getInchValue(*pList["svg:x"])) << "," << doubleToString(72*getInchValue(*pList["svg:y"]));
++			sink << "\nA";
++			sink << doubleToString(72*getInchValue(*pList["svg:rx"])) << "," << doubleToString(72*getInchValue(*pList["svg:ry"])) << " ";
++			sink << doubleToString(pList["librevenge:rotate"] ? pList["librevenge:rotate"]->getDouble() : 0) << " ";
++			sink << (pList["librevenge:large-arc"] ? pList["librevenge:large-arc"]->getInt() : 1) << ",";
++			sink << (pList["librevenge:sweep"] ? pList["librevenge:sweep"]->getInt() : 1) << " ";
++			sink << doubleToString(72*getInchValue(*pList["svg:x"])) << "," << doubleToString(72*getInchValue(*pList["svg:y"]));
+ 		}
+ 		else if (action[0] == 'Z')
+ 		{
+ 			isClosed = true;
+-			m_pImpl->m_outputSink << "\nZ";
++			sink << "\nZ";
+ 		}
+ 	}
+ 
++	return isClosed;
++}
++
++void RVNGSVGDrawingGenerator::drawPath(const RVNGPropertyList &propList)
++{
++	const RVNGPropertyListVector *path = propList.child("svg:d");
++	m_pImpl->pathBBox(path);
++	if (!path)
++	{
++		m_pImpl->applyStyle();
++		return;
++	}
++	// libcdr's own: a fill whose lightness is the shape's opacity at each place (a fountain or a
++	// bitmap transparency, a drop shadow): the same path with that fill, as a mask
++	const RVNGPropertyListVector *mask = m_pImpl->m_hasPendingStyle ? m_pImpl->m_pendingStyle.child("libcdr:mask") : 0;
++	if (mask && mask->count())
++	{
++		m_pImpl->setStyle((*mask)[0]);
++		m_pImpl->m_currentMask = -1;
++		const int maskIndex = m_pImpl->m_maskIndex++;
++		m_pImpl->m_outputSink << "<" << m_pImpl->getNamespaceAndDelim() << "mask id=\"mask" << maskIndex
++		                      << "\" maskUnits=\"userSpaceOnUse\" x=\"-100000\" y=\"-100000\" width=\"200000\" height=\"200000\"><"
++		                      << m_pImpl->getNamespaceAndDelim() << "path d=\" ";
++		writePathData(m_pImpl->m_outputSink, path);
++		m_pImpl->m_outputSink << "\" ";
++		m_pImpl->writeStyle();
++		m_pImpl->m_outputSink << "/></" << m_pImpl->getNamespaceAndDelim() << "mask>\n";
++		m_pImpl->applyStyle();
++		m_pImpl->m_currentMask = maskIndex;
++	}
++	else
++	{
++		// A bitmap fill whose one tile covers the whole shape (a drop shadow, a photo as a fill):
++		// the picture itself, clipped to the shape. Patterns fare worse in the PDFs made from the
++		// page (some readers draw them coarse or misplaced).
++		if (m_pImpl->m_hasPendingStyle && m_pImpl->m_hasBBox)
++		{
++			const RVNGPropertyList &style = m_pImpl->m_pendingStyle;
++			static const char *const tileNames[6] = { "libcdr:tile-a", "libcdr:tile-b", "libcdr:tile-c", "libcdr:tile-d", "libcdr:tile-e", "libcdr:tile-f" };
++			bool single = style["draw:fill"] && style["draw:fill"]->getStr() == "bitmap" && style["draw:fill-image"] && style["librevenge:mime-type"];
++			double tile[6] = { 1, 0, 0, 1, 0, 0 };
++			for (int i = 0; single && i < 6; ++i)
++			{
++				if (style[tileNames[i]] && std::isfinite(style[tileNames[i]]->getDouble()))
++					tile[i] = 72 * style[tileNames[i]]->getDouble();
++				else
++					single = false;
++			}
++			const double det = tile[0] * tile[3] - tile[1] * tile[2];
++			if (single && std::fabs(det) < 1e-9)
++				single = false;
++			for (int i = 0; single && i < 4; ++i)
++			{
++				// (the box's corners in the tile's own measures: inside the unit square)
++				const double x = m_pImpl->m_bbox[0] + (i & 1 ? m_pImpl->m_bbox[2] : 0) - tile[4];
++				const double y = m_pImpl->m_bbox[1] + (i & 2 ? m_pImpl->m_bbox[3] : 0) - tile[5];
++				const double u = (tile[3] * x - tile[2] * y) / det, v = (tile[0] * y - tile[1] * x) / det;
++				if (u < -0.002 || u > 1.002 || v < -0.002 || v > 1.002)
++					single = false;
++			}
++			if (single)
++			{
++				const int clipIndex = m_pImpl->writeClip(path);
++				const std::string css = RVNGSVGDrawingGeneratorPrivate::objectCss(style);
++				m_pImpl->m_outputSink << "<" << m_pImpl->getNamespaceAndDelim() << "g clip-path=\"url(#clip" << clipIndex << ")\"";
++				if (!css.empty())
++					m_pImpl->m_outputSink << " style=\"" << css << "\"";
++				m_pImpl->m_outputSink << "><" << m_pImpl->getNamespaceAndDelim() << "image x=\"0\" y=\"0\" width=\"1\" height=\"1\" preserveAspectRatio=\"none\" transform=\"matrix(";
++				for (int i = 0; i < 6; ++i)
++					m_pImpl->m_outputSink << (i ? " " : "") << doubleToString(tile[i]);
++				m_pImpl->m_outputSink << ")\" ";
++				if (style["draw:opacity"] && style["draw:opacity"]->getDouble() < 1 && style["draw:opacity"]->getDouble() >= 0)
++					m_pImpl->m_outputSink << "opacity=\"" << doubleToString(style["draw:opacity"]->getDouble()) << "\" ";
++				m_pImpl->m_outputSink << "xlink:href=\"" << imageURL(style["librevenge:mime-type"]->getStr(), style["draw:fill-image"]->getStr())
++				                      << "\" /></" << m_pImpl->getNamespaceAndDelim() << "g>\n";
++				const bool stroked = !(style["draw:stroke"] && style["draw:stroke"]->getStr() == "none");
++				RVNGPropertyList rest(style);
++				rest.insert("draw:fill", "none");
++				m_pImpl->m_pendingStyle = rest;
++				if (!stroked)
++				{
++					m_pImpl->applyStyle();
++					return;
++				}
++			}
++		}
++		m_pImpl->applyStyle();
++	}
++	m_pImpl->m_outputSink << "<" << m_pImpl->getNamespaceAndDelim() << "path d=\" ";
++	const bool isClosed = writePathData(m_pImpl->m_outputSink, path);
+ 	m_pImpl->m_outputSink << "\" \n";
+ 	m_pImpl->writeStyle(isClosed);
+ 	m_pImpl->m_outputSink << "/>\n";
+@@ -928,6 +1766,18 @@
+ 		return;
+ 	if (!propList["office:binary-data"])
+ 		return;
++	const RVNGPropertyListVector *clip = propList.child("libcdr:clip-path");
++	// (the opacity and the blend mode: on the clip's group when there is one, as a group of its
++	// own blends only inside itself)
++	const std::string css = RVNGSVGDrawingGeneratorPrivate::objectCss(propList);
++	if (clip)
++	{
++		const int clipIndex = m_pImpl->writeClip(clip);
++		m_pImpl->m_outputSink << "<" << m_pImpl->getNamespaceAndDelim() << "g clip-path=\"url(#clip" << clipIndex << ")\"";
++		if (!css.empty())
++			m_pImpl->m_outputSink << " style=\"" << css << "\"";
++		m_pImpl->m_outputSink << ">";
++	}
+ 	m_pImpl->m_outputSink << "<" << m_pImpl->getNamespaceAndDelim() << "image ";
+ 	if (propList["svg:x"] && propList["svg:y"] && propList["svg:width"] && propList["svg:height"])
+ 	{
+@@ -965,9 +1815,12 @@
+ 			m_pImpl->m_outputSink << "\" ";
+ 		}
+ 	}
+-	m_pImpl->m_outputSink << "xlink:href=\"data:" << RVNGString::escapeXML(propList["librevenge:mime-type"]->getStr()).cstr() << ";base64,";
+-	m_pImpl->m_outputSink << RVNGString::escapeXML(propList["office:binary-data"]->getStr()).cstr();
++	if (!css.empty() && !clip)
++		m_pImpl->m_outputSink << "style=\"" << css << "\" ";
++	m_pImpl->m_outputSink << "xlink:href=\"" << imageURL(propList["librevenge:mime-type"]->getStr(), propList["office:binary-data"]->getStr());
+ 	m_pImpl->m_outputSink << "\" />\n";
++	if (clip)
++		m_pImpl->m_outputSink << "</" << m_pImpl->getNamespaceAndDelim() << "g>\n";
+ }
+ 
+ void RVNGSVGDrawingGenerator::drawConnector(const RVNGPropertyList &/*propList*/)
+@@ -977,71 +1830,24 @@
+ 
+ void RVNGSVGDrawingGenerator::startTextObject(const RVNGPropertyList &propList)
+ {
+-	double x = 0.0;
+-	double y = 0.0;
+-	double height = 0.0;
+-	m_pImpl->m_outputSink << "<" << m_pImpl->getNamespaceAndDelim() << "text ";
+-	if (propList["svg:x"] && propList["svg:y"])
+-	{
+-		x = getInchValue(*propList["svg:x"]);
+-		y = getInchValue(*propList["svg:y"]);
+-	}
+-
+-	double xmiddle = x;
+-	double ymiddle = y;
+-
+-	if (propList["svg:width"])
+-	{
+-		double width = getInchValue(*propList["svg:width"]);
+-		xmiddle += width / 2.0;
+-	}
+-
+-	if (propList["svg:height"])
+-	{
+-		height = getInchValue(*propList["svg:height"]);
+-		ymiddle += height / 2.0;
+-	}
+-
+-	if (propList["draw:textarea-vertical-align"])
+-	{
+-		if (propList["draw:textarea-vertical-align"]->getStr() == "middle")
+-			y = ymiddle;
+-		if (propList["draw:textarea-vertical-align"]->getStr() == "bottom")
+-		{
+-			y += height;
+-			if (propList["fo:padding-bottom"])
+-				y -= propList["fo:padding-bottom"]->getDouble();
+-		}
+-	}
+-	else
+-		y += height;
+-
+-	if (propList["fo:padding-left"])
+-		x += propList["fo:padding-left"]->getDouble();
+-
+-	m_pImpl->m_outputSink << "x=\"" << doubleToString(72*x) << "\" y=\"" << doubleToString(72*y) << "\"";
+-
+-	// rotation is around the center of the object's bounding box
+-	if (propList["librevenge:rotate"] && (propList["librevenge:rotate"]->getDouble()<0||propList["librevenge:rotate"]->getDouble()>0))
+-	{
+-		double angle(propList["librevenge:rotate"]->getDouble());
+-		if (!std::isfinite(angle))
+-			angle = 0;
+-		else if (std::fabs(angle) > 720)
+-			angle = std::fmod(angle, 360.0);
+-		while (angle > 180.0)
+-			angle -= 360.0;
+-		while (angle < -180.0)
+-			angle += 360.0;
+-		m_pImpl->m_outputSink << " transform=\"rotate(" << doubleToString(angle) << ", " << doubleToString(72*xmiddle) << ", " << doubleToString(72*ymiddle) << ")\" ";
+-	}
+-	m_pImpl->m_outputSink << ">\n";
+-
++	// (laid out when complete: see RVNGSVGDrawingGeneratorPrivate::writeText)
++	m_pImpl->m_inText = true;
++	m_pImpl->m_textProps = propList;
++	m_pImpl->m_paragraphs.clear();
+ }
+ 
+ void RVNGSVGDrawingGenerator::endTextObject()
+ {
+-	m_pImpl->m_outputSink << "</" << m_pImpl->getNamespaceAndDelim() << "text>\n";
++	if (!m_pImpl->m_inText)
++		return;
++	m_pImpl->m_inText = false;
++	const std::string css = RVNGSVGDrawingGeneratorPrivate::objectCss(m_pImpl->m_textProps);
++	if (!css.empty())
++		m_pImpl->m_outputSink << "<" << m_pImpl->getNamespaceAndDelim() << "g style=\"" << css << "\">";
++	m_pImpl->writeText();
++	if (!css.empty())
++		m_pImpl->m_outputSink << "</" << m_pImpl->getNamespaceAndDelim() << "g>\n";
++	m_pImpl->m_paragraphs.clear();
+ }
+ 
+ void RVNGSVGDrawingGenerator::openOrderedListLevel(const RVNGPropertyList & /*propList*/) {}
+@@ -1054,7 +1860,13 @@
+ void RVNGSVGDrawingGenerator::closeListElement() {}
+ 
+ void RVNGSVGDrawingGenerator::defineParagraphStyle(const RVNGPropertyList & /*propList*/) {}
+-void RVNGSVGDrawingGenerator::openParagraph(const RVNGPropertyList & /*propList*/) {}
++void RVNGSVGDrawingGenerator::openParagraph(const RVNGPropertyList &propList)
++{
++	if (!m_pImpl->m_inText)
++		return;
++	m_pImpl->m_paragraphs.push_back(RVNGSVGDrawingGeneratorPrivate::TextParagraph());
++	m_pImpl->m_paragraphs.back().m_props = propList;
++}
+ void RVNGSVGDrawingGenerator::closeParagraph() {}
+ 
+ void RVNGSVGDrawingGenerator::defineCharacterStyle(const RVNGPropertyList &propList)
+@@ -1069,6 +1881,14 @@
+ 
+ void RVNGSVGDrawingGenerator::openSpan(const RVNGPropertyList &propList)
+ {
++	if (m_pImpl->m_inText)
++	{
++		if (m_pImpl->m_paragraphs.empty())
++			m_pImpl->m_paragraphs.push_back(RVNGSVGDrawingGeneratorPrivate::TextParagraph());
++		m_pImpl->m_paragraphs.back().m_spans.push_back(RVNGSVGDrawingGeneratorPrivate::TextSpan());
++		m_pImpl->m_paragraphs.back().m_spans.back().m_props = propList;
++		return;
++	}
+ 	RVNGPropertyList pList(propList);
+ 	if (propList["librevenge:span-id"] &&
+ 	        m_pImpl->m_idSpanMap.find(propList["librevenge:span-id"]->getInt())!=m_pImpl->m_idSpanMap.end())
+@@ -1098,6 +1918,8 @@
+ 
+ void RVNGSVGDrawingGenerator::closeSpan()
+ {
++	if (m_pImpl->m_inText)
++		return;
+ 	m_pImpl->m_outputSink << "</" << m_pImpl->getNamespaceAndDelim() << "tspan>\n";
+ }
+ 
+@@ -1106,21 +1928,45 @@
+ 
+ void RVNGSVGDrawingGenerator::insertText(const RVNGString &str)
+ {
++	if (m_pImpl->m_inText)
++	{
++		if (!m_pImpl->m_paragraphs.empty() && !m_pImpl->m_paragraphs.back().m_spans.empty())
++			m_pImpl->m_paragraphs.back().m_spans.back().m_text += RVNGString::escapeXML(str).cstr();
++		return;
++	}
+ 	m_pImpl->m_outputSink << RVNGString::escapeXML(str).cstr();
+ }
+ 
+ void RVNGSVGDrawingGenerator::insertTab()
+ {
++	if (m_pImpl->m_inText)
++	{
++		if (!m_pImpl->m_paragraphs.empty() && !m_pImpl->m_paragraphs.back().m_spans.empty())
++			m_pImpl->m_paragraphs.back().m_spans.back().m_text += "\t";
++		return;
++	}
+ 	m_pImpl->m_outputSink << "\t";
+ }
+ 
+ void RVNGSVGDrawingGenerator::insertSpace()
+ {
++	if (m_pImpl->m_inText)
++	{
++		if (!m_pImpl->m_paragraphs.empty() && !m_pImpl->m_paragraphs.back().m_spans.empty())
++			m_pImpl->m_paragraphs.back().m_spans.back().m_text += " ";
++		return;
++	}
+ 	m_pImpl->m_outputSink << " ";
+ }
+ 
+ void RVNGSVGDrawingGenerator::insertLineBreak()
+ {
++	if (m_pImpl->m_inText)
++	{
++		if (!m_pImpl->m_paragraphs.empty() && !m_pImpl->m_paragraphs.back().m_spans.empty())
++			m_pImpl->m_paragraphs.back().m_spans.back().m_text += "\n";
++		return;
++	}
+ 	m_pImpl->m_outputSink << "\n";
+ }
+ 
